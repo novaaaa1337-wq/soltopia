@@ -1,4 +1,4 @@
-# Soltopia
+# Grow
 
 A multiplayer sandbox game in the style of Growtopia, where you sign in with a Solana wallet. The currency is the **Solana Lock (SLOCK)**: you buy them with gems (2,000 gems each) and spend them in the store.
 
@@ -13,7 +13,7 @@ npm start            # http://localhost:5173
 |---|---|---|
 | `PORT` | 5173 | |
 
-Saves go to `data/` (accounts, worlds, sign-in tokens).
+Saves go to `data/` (accounts, worlds, market, sign-in tokens).
 
 ## Sign-in
 - **Connect a wallet:** Phantom, Solflare, Backpack, OKX, Coinbase, Trust, Magic Eden and any other Wallet Standard wallet are found automatically. Older wallets are found through their browser objects.
@@ -21,18 +21,27 @@ Saves go to `data/` (accounts, worlds, sign-in tokens).
 - **Sign:** the player signs a free one-time message. The server checks the signature, so no transaction is sent. A new wallet then picks a permanent username, and a known wallet goes straight in. A 7-day token means refreshing doesn't need another signature.
 
 ## Controls
-A/D move · W/Space/↑ jump (twice with Angel Wings) · S drop through platforms · click to punch (Fist only) or place the selected item · 1–9 / wheel select · B open backpack · Enter chat · R respawn
+A/D move, W/Space/Up jump (twice with Angel Wings), S drops through platforms. Click to punch (Fist, clothing or tool in hand) or place the selected item. 1-9 or the wheel selects, B backpack, M market, L almanac, Enter chat, R respawn.
+
+**On a phone or tablet:** slide your thumb on the left pad to move, pull it down to drop through platforms. Right side: jump, and Use, which works on whatever is in front of you (hold the pad down to dig below). Or just tap blocks. The Move button in the backpack rearranges slots. Add the page to your home screen to play full screen.
 
 ## Gameplay
-- **Worlds:** type any name to create or join one. A placed Solana Lock makes it yours, so only you can build there.
-- **Breaking:** blocks drop gems, seeds or the block itself. Walk over drops to collect them.
-- **Farming:** plant seeds on blocks, and punch ripe trees for blocks, seeds and gems. Plant a seed on an unripe tree to splice; recipes are in `public/items.js`.
-- **Backpack:** 32 slots to start, up to 200 of each item per slot. Buy +10 slots in the store; each upgrade costs 1 more SLOCK than the last. Double-click clothing to wear it. Drop or Trash from the item bar.
-- **Wrench:** click a player to see their profile, or a lock to see the owner.
-- **Death:** lava hurts (3 hits kill) and Death Spikes kill instantly. Falling out of the world also kills. You respawn at the Main Door. `/respawn` or R does it on purpose.
-- **Levels:** XP for breaking, planting, harvesting and splicing.
-- **Trading:** both players add items and press Accept. Any change resets both accepts. The trade only goes through if both backpacks have room.
-- **Chat:** `[W]` world chat with speech bubbles, plus `/msg`, `/r`, `/me`, `/who`, `/wave /dance /cheer /cry /laugh`, `/respawn`, `/clear` and `/help`. The server limits each player to 5 messages per 5 seconds.
+- **Worlds:** type any name to create or join one. Placing a Solana Lock makes it yours.
+- **Breaking:** blocks drop gems, seeds or themselves. Walk over drops to collect them.
+- **Splicing:** plant a seed, then plant a *different* seed on it while it is still growing. If they match, the tree becomes a hybrid. A tree takes one splice, before it is fully grown. The almanac tracks what you have found; first discoveries give double XP. Recipes live in `public/items.js`.
+- **Market:** list items for Solana Locks. Listed items are held by the server, so they sell while you are offline. Proceeds wait until you collect them. 12 listings per player.
+- **Trading, chat, levels, death:** `/help` in chat lists the commands.
+- **Day and night:** a day lasts 12 minutes. Torches, lanterns, glowcaps and lava light their surroundings.
+
+## Code
+| File | What it does |
+|---|---|
+| `server.js` | Accounts, worlds, trades, chat |
+| `market.js` | Marketplace |
+| `public/items.js`, `public/worldgen.js` | Items, recipes and world generation, shared by server and client |
+| `public/art.js` | Generated textures, sprites, trees, characters |
+| `public/scene.js` | Terrain chunks, lighting, sky, draw loop |
+| `public/game.js`, `ui.js`, `wallet.js`, `sound.js` | Movement and networking, panels, sign-in, sound |
 
 ## Before a real launch
 - Move saves from JSON files to a database.

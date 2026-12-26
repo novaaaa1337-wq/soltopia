@@ -1,10 +1,12 @@
-// Soltopia game server: static files + WebSocket game state (wallet sign-in, worlds, inventories, trades, chat).
+// Grow game server: static files + WebSocket game state (wallet sign-in, worlds, inventories, trades, chat).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const SG = require('./public/items.js');
+const { genWorld } = require('./public/worldgen.js');
+const createMarket = require('./market.js');
 const { ITEMS, SLOCK, DSLOCK, SEED, W, H, TS, MAX_STACK, BASE_SLOTS } = SG;
 const MAX_SLOTS = 400;
 
@@ -21,8 +23,13 @@ const worlds = new Map();          // name -> loaded world
 const sessions = new Set();
 let accountsDirty = false;
 
-function saveAll() {
+// Accounts and the marketplace move items between each other, so they are always written together.
+function saveEcon() {
   writeJSON(path.join(DATA, 'accounts.json'), accounts);
+  writeJSON(path.join(DATA, 'market.json'), market.data);
+}
+function saveAll() {
+  saveEcon();
   for (const w of worlds.values()) saveWorld(w);
   accountsDirty = false;
 }
@@ -31,41 +38,10 @@ function saveWorld(w) {
   writeJSON(path.join(DATA, 'worlds', w.name + '.json'), rest);
 }
 setInterval(() => { if (accountsDirty) saveAll(); else for (const w of worlds.values()) if (w.dirty) { saveWorld(w); w.dirty = false; } }, 10000);
-process.on('SIGINT', () => { saveAll(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); process.exit(0); });   // hosts stop the process with SIGTERM on redeploy
 
 // ---------------- world gen ----------------
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-function genWorld(name) {
-  const fg = new Array(W * H).fill(0), bg = new Array(W * H).fill(0), surf = [];
-  let h = 24;
-  for (let x = 0; x < W; x++) { if (Math.random() < .3) h += rand(-1, 1); h = Math.max(20, Math.min(28, h)); surf[x] = h; }
-  for (let x = 0; x < W; x++) for (let y = surf[x]; y < H; y++) {
-    const i = y * W + x, d = y - surf[x], r = Math.random();
-    if (d > 0) bg[i] = 20;
-    let v;
-    if (y >= H - 2) v = 4;
-    else if (d === 0) v = 5;
-    else if (d < 4) v = r < .12 ? 10 : 1;
-    else if (y > 42 && r < .06) v = 3;
-    else if (y > 34 && r < .08) v = 12;
-    else if (y > 48 && r < .095) v = 13;
-    else v = r < .3 + d / 70 ? 2 : 1;
-    fg[i] = v;
-  }
-  // a few caves
-  for (let c = 0; c < 6; c++) {
-    let cx = rand(5, W - 6), cy = rand(34, H - 8);
-    for (let s = 0; s < 40; s++) {
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const x = cx + dx, y = cy + dy; if (x > 0 && x < W - 1 && y > 30 && y < H - 2) fg[y * W + x] = 0;
-      }
-      cx += rand(-1, 1); cy += rand(-1, 1);
-    }
-  }
-  const dx = 50, dy = surf[dx] - 1;
-  fg[dy * W + dx] = 8;
-  return { name, fg, bg, trees: {}, drops: {}, owner: null, door: { x: dx, y: dy }, nextDrop: 1 };
-}
 function getWorld(name) {
   let w = worlds.get(name);
   if (w) return w;
@@ -82,14 +58,14 @@ const msg = (s, text) => send(s, { t: 'msg', text });
 const pub = (s) => ({ name: s.name, x: s.x, y: s.y, vx: 0, f: s.f, g: true, worn: s.acc.worn, level: s.acc.level });
 function sendInv(s) {
   const a = s.acc;
-  send(s, { t: 'inv', inv: a.inv, gems: a.gems, worn: a.worn, wallet: a.wallet || null, level: a.level, xp: a.xp, need: xpNeed(a.level), slots: a.slots, upCost: upgradeCost(a), layout: a.layout || [] });
+  send(s, { t: 'inv', inv: a.inv, gems: a.gems, worn: a.worn, wallet: a.wallet || null, level: a.level, xp: a.xp, need: xpNeed(a.level), slots: a.slots, upCost: upgradeCost(a), layout: a.layout || [], recipes: a.recipes || [] });
 }
 
 // ---------------- levels ----------------
 const xpNeed = (lvl) => Math.floor(40 * Math.pow(lvl, 1.6));
 function migrate(acc) {
-  acc.level ??= 1; acc.xp ??= 0; acc.created ??= Date.now(); acc.slots ??= BASE_SLOTS;
-  acc.stats = { broken: 0, harvested: 0, planted: 0, spliced: 0, trades: 0, ...(acc.stats || {}) };
+  acc.level ??= 1; acc.xp ??= 0; acc.created ??= Date.now(); acc.slots ??= BASE_SLOTS; acc.proceeds ??= 0; acc.recipes ??= [];
+  acc.stats = { broken: 0, harvested: 0, planted: 0, spliced: 0, trades: 0, sold: 0, ...(acc.stats || {}) };
 }
 function stat(s, key, n = 1) { s.acc.stats[key] += n; accountsDirty = true; }
 function addXp(s, n) {
@@ -101,7 +77,7 @@ function addXp(s, n) {
   accountsDirty = true;
   if (up && s.world) {
     bcast(s.world, { t: 'levelup', name: s.name, level: a.level });
-    bcast(s.world, { t: 'chat', from: '', text: `⭐ ${s.name} reached level ${a.level}!` });
+    bcast(s.world, { t: 'chat', from: '', text: `${s.name} is now level ${a.level}.` });
   }
   sendInv(s);
 }
@@ -159,7 +135,7 @@ function tryPickups(s) {
     else {
       take = Math.min(d.n, room(s.acc, d.item));
       if (!take) {
-        if (now - (s.fullMsg || 0) > 4000) { s.fullMsg = now; msg(s, '🎒 Your backpack is full! Buy more slots in the Store.'); }
+        if (now - (s.fullMsg || 0) > 4000) { s.fullMsg = now; msg(s, 'Your backpack is full.'); }
         continue;
       }
       addItem(s.acc, d.item, take);
@@ -180,7 +156,7 @@ function punch(s, tx, ty, toolId = 0) {
   bcast(w, { t: 'punch', name: s.name, x: tx, y: ty });
   const i = ty * W + tx, tree = w.trees[i], f = w.fg[i], b = w.bg[i];
   if (!tree && !f && !b) return;
-  if (!canEdit(s, w)) return msg(s, `🔒 This world is locked by ${w.owner}.`);
+  if (!canEdit(s, w)) return msg(s, `This world belongs to ${w.owner}.`);
 
   const tool = ITEMS[toolId]?.type === 'wear' && s.acc.inv[toolId] ? ITEMS[toolId].power || 0 : 0;   // a held sword/pickaxe counts too
   const power = Math.max(1, ITEMS[s.acc.worn.hand]?.power || 0, tool);
@@ -215,7 +191,7 @@ function punch(s, tx, ty, toolId = 0) {
   if (it.type === 'lock') {
     w.owner = null; addItem(s.acc, id, 1); sendInv(s);
     bcast(w, { t: 'owner', owner: null });
-    bcast(w, { t: 'chat', from: '', text: `${s.name} removed the ${it.name}. The world is now unlocked.` });
+    bcast(w, { t: 'chat', from: '', text: `${s.name} took the lock down. Anyone can build here now.` });
   } else {
     const r = Math.random();
     if (it.rarity && r < .25) spawnDrop(w, cx, cy, SEED + id, 1);
@@ -230,18 +206,23 @@ function place(s, tx, ty, id) {
   const w = s.world;
   if (!w || tx < 0 || ty < 0 || tx >= W || ty >= H || !inRange(s, tx, ty)) return;
   if (!(s.acc.inv[id] > 0)) return;
-  if (!canEdit(s, w)) return msg(s, `🔒 This world is locked by ${w.owner}.`);
+  if (!canEdit(s, w)) return msg(s, `This world belongs to ${w.owner}.`);
   const it = ITEMS[id], i = ty * W + tx;
   if (!it) return;
 
   if (it.type === 'seed') {
     const tree = w.trees[i];
     if (tree) {
+      // Two seeds make a hybrid. A tree takes one graft in its life, and only while it is still growing.
       const res = SG.splice(tree.s, it.of);
-      if (!res || Date.now() - tree.t >= SG.growMs(tree.s)) return msg(s, 'Those seeds can\'t be spliced.');
-      w.trees[i] = { s: res, t: Date.now() };
-      stat(s, 'spliced'); addXp(s, ITEMS[res].rarity * 3);
-      bcast(w, { t: 'chat', from: '', text: `${s.name} spliced a ${ITEMS[res].name} tree! 🌱` });
+      if (tree.from) return msg(s, 'This tree has already been spliced.');
+      if (Date.now() - tree.t >= SG.growMs(tree.s)) return msg(s, 'Too late to splice. This tree is fully grown.');
+      if (!res) return msg(s, `${ITEMS[tree.s].name} and ${it.name.replace(/ Seed$/, '')} won't take to each other.`);
+      const key = SG.recipeKey(tree.s, it.of), first = !s.acc.recipes.includes(key);
+      w.trees[i] = { s: res, t: Date.now(), from: [tree.s, it.of] };
+      if (first) s.acc.recipes.push(key);
+      stat(s, 'spliced'); addXp(s, ITEMS[res].rarity * (first ? 6 : 3));
+      bcast(w, { t: 'spliced', i, by: s.name, res, from: [tree.s, it.of], first });
     } else {
       if (w.fg[i]) return;
       const below = w.fg[i + W];
@@ -252,14 +233,14 @@ function place(s, tx, ty, id) {
   } else if (it.type === 'bg') {
     if (w.bg[i]) return;
     w.bg[i] = id;
-  } else if (it.type === 'block' || it.type === 'platform' || it.type === 'lock' || it.type === 'spikes') {
+  } else if (it.type === 'block' || it.type === 'platform' || it.type === 'lock' || it.type === 'spikes' || it.type === 'deco') {
     if (w.fg[i] || w.trees[i]) return;
-    if (it.type !== 'platform' && overlapsPlayer(w, tx, ty)) return;
+    if (it.type !== 'platform' && it.type !== 'deco' && overlapsPlayer(w, tx, ty)) return;
     if (it.type === 'lock') {
       if (w.owner) return msg(s, 'This world already has a lock.');
       w.owner = s.name;
       bcast(w, { t: 'owner', owner: s.name });
-      bcast(w, { t: 'chat', from: '', text: `🔒 ${s.name} locked this world with a ${it.name}!` });
+      bcast(w, { t: 'chat', from: '', text: `${s.name} locked this world.` });
     }
     w.fg[i] = id;
   } else return;
@@ -282,7 +263,7 @@ function joinWorld(s, rawName) {
     door: w.door, now: Date.now(), players: [...w.players].filter(p => p !== s).map(pub),
   });
   bcast(w, { t: 'pjoin', p: pub(s) }, s);
-  bcast(w, { t: 'chat', kind: 'enter', text: `<${s.name} entered, ${w.players.size - 1} others here>` });
+  bcast(w, { t: 'chat', kind: 'enter', text: `${s.name} came in.` }, s);
 }
 function leaveWorld(s) {
   const w = s.world;
@@ -290,7 +271,7 @@ function leaveWorld(s) {
   endTrade(s, `${s.name} left the world.`);
   w.players.delete(s); s.world = null;
   bcast(w, { t: 'pleave', name: s.name });
-  bcast(w, { t: 'chat', kind: 'enter', text: `<${s.name} left, ${w.players.size} others here>` });
+  bcast(w, { t: 'chat', kind: 'enter', text: `${s.name} left.` });
   if (!w.players.size) { saveWorld(w); worlds.delete(w.name); }
 }
 function worldList() {
@@ -367,22 +348,25 @@ function saveTokens() {
   for (const [k, v] of Object.entries(sessionTokens)) if (v.exp < now) delete sessionTokens[k];
   writeJSON(path.join(DATA, 'tokens.json'), sessionTokens);
 }
+const market = createMarket({ store: readJSON(path.join(DATA, 'market.json'), {}), ITEMS, accounts, sessions, send, msg, isLockId, fits, addItem, fixWorn, sendInv, spendSlock, stat, migrate, saveEcon });
+
 function startSession(s, acc, token) {
   migrate(acc);
-  for (const o of sessions) if (o !== s && o.acc === acc) { msg(o, 'Signed in from another place.'); o.ws.close(); }
+  for (const o of sessions) if (o !== s && o.acc === acc) { send(o, { t: 'kicked' }); o.ws.close(); }
   if (!token) { token = crypto.randomBytes(32).toString('hex'); sessionTokens[token] = { wallet: acc.wallet, exp: Date.now() + TOKEN_TTL }; saveTokens(); }
   s.name = acc.name; s.acc = acc; s.token = token; s.pendingWallet = null;
   send(s, { t: 'hello', name: acc.name, wallet: acc.wallet, token, config: CONFIG, worlds: worldList() });
-  sendInv(s);
+  sendInv(s); market.purse(s);
 }
 
 const handlers = {
+  ...market.handlers,
   // 1) client asks for a message to sign with its wallet
   auth_nonce(s, m) {
     const addr = String(m.addr || '');
     try { if (b58decode(addr).length !== 32) throw 0; } catch { return send(s, { t: 'auth_fail', text: 'That is not a valid Solana address.' }); }
     s.authAddr = addr; s.authAt = Date.now();
-    s.authMsg = `Sign in to Soltopia\n\nThis only proves you own this wallet. It costs nothing and sends no transaction.\n\nWallet: ${addr}\nNonce: ${crypto.randomBytes(12).toString('hex')}\nIssued: ${new Date().toISOString()}`;
+    s.authMsg = `Sign in to Grow\n\nThis only proves you own this wallet. It costs nothing and sends no transaction.\n\nWallet: ${addr}\nNonce: ${crypto.randomBytes(12).toString('hex')}\nIssued: ${new Date().toISOString()}`;
     send(s, { t: 'auth_nonce', message: s.authMsg });
   },
   // 2) client returns the signature; existing wallets log straight in, new ones pick a name
@@ -416,7 +400,7 @@ const handlers = {
   },
   logout(s) {
     if (s.token) { delete sessionTokens[s.token]; saveTokens(); }
-    leaveWorld(s); s.acc = null; s.name = null; s.token = null;
+    leaveWorld(s); s.marketOpen = false; s.acc = null; s.name = null; s.token = null;
     send(s, { t: 'logged_out' });
   },
   worlds(s) { send(s, { t: 'worlds', worlds: worldList() }); },
@@ -483,19 +467,19 @@ const handlers = {
       if (s.acc.slots >= MAX_SLOTS) return msg(s, 'Your backpack is already maxed out.');
       if (!spendSlock(s.acc, cost)) return msg(s, `You need ${cost} Solana Lock${cost > 1 ? 's' : ''}.`);
       s.acc.slots += 10; accountsDirty = true; sendInv(s);
-      return msg(s, `🎒 Backpack upgraded to ${s.acc.slots} slots!`);
+      return msg(s, `Your backpack now holds ${s.acc.slots} stacks.`);
     }
     const item = SG.STORE.find(x => x.key === m.key); if (!item) return;
-    if (item.give && !fits(s.acc, item.give)) return msg(s, '🎒 Not enough backpack space!');
+    if (item.give && !fits(s.acc, item.give)) return msg(s, 'Make room in your backpack first.');
     if (item.price.gems) { if (s.acc.gems < item.price.gems) return msg(s, 'Not enough gems.'); s.acc.gems -= item.price.gems; }
-    else if (!spendSlock(s.acc, item.price.slock)) return msg(s, 'Not enough SLOCK.');
+    else if (!spendSlock(s.acc, item.price.slock)) return msg(s, 'You don\'t have enough locks.');
     for (const [id, n] of Object.entries(item.give || {})) addItem(s.acc, +id, n);
     if (item.gems) s.acc.gems += item.gems;
-    accountsDirty = true; sendInv(s); msg(s, `Purchased ${item.name}!`);
+    accountsDirty = true; sendInv(s); msg(s, `Bought ${item.name}.`);
   },
   convert(s, m) {
-    if (m.dir === 'up') { if ((s.acc.inv[SLOCK] || 0) < 100) return msg(s, 'Need 100 Solana Locks.'); if (!fits(s.acc, { [DSLOCK]: 1 }, { [SLOCK]: 100 })) return msg(s, '🎒 Not enough backpack space!'); addItem(s.acc, SLOCK, -100); addItem(s.acc, DSLOCK, 1); }
-    else { if (!s.acc.inv[DSLOCK]) return msg(s, 'No Diamond Solana Locks.'); if (!fits(s.acc, { [SLOCK]: 100 }, { [DSLOCK]: 1 })) return msg(s, '🎒 Not enough backpack space!'); addItem(s.acc, DSLOCK, -1); addItem(s.acc, SLOCK, 100); }
+    if (m.dir === 'up') { if ((s.acc.inv[SLOCK] || 0) < 100) return msg(s, 'Need 100 Solana Locks.'); if (!fits(s.acc, { [DSLOCK]: 1 }, { [SLOCK]: 100 })) return msg(s, 'Make room in your backpack first.'); addItem(s.acc, SLOCK, -100); addItem(s.acc, DSLOCK, 1); }
+    else { if (!s.acc.inv[DSLOCK]) return msg(s, 'No Diamond Solana Locks.'); if (!fits(s.acc, { [SLOCK]: 100 }, { [DSLOCK]: 1 })) return msg(s, 'Make room in your backpack first.'); addItem(s.acc, DSLOCK, -1); addItem(s.acc, SLOCK, 100); }
     sendInv(s);
   },
   trash(s, m) {
@@ -546,13 +530,13 @@ const handlers = {
     accountsDirty = true; saveAll();
     const w = T.a.world;
     endTrade(T.a, 'done');
-    if (w) bcast(w, { t: 'chat', from: '', text: `✨ ${T.a.name} traded with ${T.b.name}.` });
+    if (w) bcast(w, { t: 'chat', from: '', text: `${T.a.name} traded with ${T.b.name}.` });
   },
   trade_cancel(s) { endTrade(s, `${s.name} cancelled the trade.`); },
 };
 
 // ---------------- http + ws ----------------
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const file = path.join(__dirname, 'public', url === '/' ? 'index.html' : url);
@@ -570,10 +554,11 @@ wss.on('connection', (ws) => {
   sessions.add(s);
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!m || !Object.hasOwn(handlers, m.t)) return;
     const h = handlers[m.t];
     if (!h || (!PUBLIC.has(m.t) && !s.acc)) return;
     try { h(s, m); } catch (e) { console.error('handler', m.t, e); }
   });
   ws.on('close', () => { leaveWorld(s); sessions.delete(s); });
 });
-server.listen(PORT, () => console.log(`Soltopia running on http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`Grow running on http://localhost:${PORT}`));
