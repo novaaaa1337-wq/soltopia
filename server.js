@@ -423,9 +423,11 @@ const MAX_FRIENDS = 200, MAX_ASKS = 50;
 const keyOf = (n) => String(n || '').trim().toLowerCase();
 const sessionOf = (a) => [...sessions].find((o) => o.acc === a);
 const relation = (me, a) => { const k = keyOf(a.name), mine = keyOf(me.name); return me === a ? 'me' : me.friends?.includes(k) ? 'friend' : me.asks?.includes(k) ? 'asked' : a.asks?.includes(mine) ? 'sent' : 'none'; };
+// Where a player is, as far as `s` may know. Hidden players still show to people standing in the same world, who can see them anyway.
+const whereFor = (s, a, o) => { const w = o?.world || null, shut = !!a.hide && a !== s.acc && !(w && w === s.world); return { world: shut ? null : w?.name || null, hidden: shut && !!o }; };
 function sendFriends(s) {
-  const mine = keyOf(s.name), row = (k) => { const a = accounts[k]; if (!a) return null; const o = sessionOf(a); return { name: a.name, level: a.level || 1, online: !!o, world: o?.world?.name || null, seen: a.seen || 0 }; };
-  send(s, { t: 'friends', friends: s.acc.friends.map(row).filter(Boolean), asks: s.acc.asks.map(row).filter(Boolean), sent: Object.values(accounts).filter((a) => a.asks?.includes(mine)).map((a) => a.name) });
+  const mine = keyOf(s.name), row = (k) => { const a = accounts[k]; if (!a) return null; const o = sessionOf(a); return { name: a.name, level: a.level || 1, online: !!o, ...whereFor(s, a, o), seen: a.seen || 0 }; };
+  send(s, { t: 'friends', hide: !!s.acc.hide, friends: s.acc.friends.map(row).filter(Boolean), asks: s.acc.asks.map(row).filter(Boolean), sent: Object.values(accounts).filter((a) => a.asks?.includes(mine)).map((a) => a.name) });
 }
 function friend(s, act, to) {
   const k = keyOf(to), mine = keyOf(s.name), a = accounts[k], me = s.acc; if (!k) return;
@@ -526,7 +528,7 @@ const handlers = {
     migrate(a);
     const online = [...sessions].find(o => o.acc === a);
     send(s, { t: 'info', name: a.name, rel: relation(s.acc, a), level: a.level, xp: a.xp, need: xpNeed(a.level), stats: a.stats, created: a.created,
-      worn: a.worn, world: online?.world?.name || null, online: !!online, seen: a.seen || 0, played: (a.played || 0) + (online?.since ? Date.now() - online.since : 0), recipes: (a.recipes || []).length, owns: [...index.keys()].filter((n) => ownerOf(n) === a.name).slice(0, 40) });
+      worn: a.worn, ...whereFor(s, a, online), online: !!online, seen: a.seen || 0, played: (a.played || 0) + (online?.since ? Date.now() - online.since : 0), recipes: (a.recipes || []).length, owns: [...index.keys()].filter((n) => ownerOf(n) === a.name).slice(0, 40) });
   },
   join(s, m) { joinWorld(s, m.world); },
   leave(s) { leaveWorld(s); send(s, { t: 'worlds', worlds: worldList(s) }); },
@@ -610,6 +612,7 @@ const handlers = {
   tut(s, m) { const n = Math.floor(+m.step); if (n >= -1 && n < 50) { s.acc.tut = n; accountsDirty = true; } },
   friend(s, m) { friend(s, m.act, m.name); },
   friends(s) { sendFriends(s); },
+  privacy(s, m) { s.acc.hide = m.hide === true; accountsDirty = true; sendFriends(s); for (const k of s.acc.friends) { const o = accounts[k] && sessionOf(accounts[k]); if (o) sendFriends(o); } },
   mod(s, m) { if (['kick', 'ban'].includes(m.act)) moderate(s, m.act, m.name); },
   die(s) {
     const now = Date.now();

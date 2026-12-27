@@ -86,19 +86,20 @@ html:not(.guided) #guide{left:50%;top:auto;bottom:18px;margin-left:-150px}
 .invfoot{display:flex;justify-content:space-between;align-items:center;margin-top:8px;color:var(--dim)}
 #invInfo{display:flex;gap:10px;align-items:center;padding:3px 4px 10px}#invInfo img{width:42px;height:42px}#invInfo small{display:block;color:var(--dim);font-size:15px;line-height:1.25}
 
-#chat{position:fixed;left:14px;bottom:14px;width:min(330px,calc(50% - 320px));min-width:250px;z-index:2}
-#chatlog{max-height:176px;overflow-y:auto;scrollbar-width:none;font-size:16px;line-height:1.28;text-shadow:0 1px 2px #0c0704,0 0 3px #0c0704;padding:8px 0 6px;user-select:text;-webkit-user-select:text;-webkit-mask:linear-gradient(transparent,#000 26px);mask:linear-gradient(transparent,#000 26px)}
+/* chat hangs from the top middle, between the world's name and the buttons */
+#chat{position:fixed;left:50%;top:10px;transform:translateX(-50%);width:min(560px,calc(100% - 860px));min-width:300px;z-index:3;pointer-events:none;padding:5px;border-radius:4px;background:rgba(20,14,10,.5)}#chat.typing{background:rgba(20,14,10,.8)}#chat.min{background:none}#chat .chatrow,#chat.typing #chatlog{pointer-events:auto}
+#chatlog{max-height:112px;overflow-y:auto;scrollbar-width:none;font-size:16px;line-height:1.28;text-shadow:0 1px 2px #0c0704,0 0 3px #0c0704;padding:2px 6px 6px;user-select:text;-webkit-user-select:text;-webkit-mask:linear-gradient(transparent,#000 12px);mask:linear-gradient(transparent,#000 12px)}#chat.typing #chatlog{max-height:min(280px,40dvh)}
 #chatlog div{overflow-wrap:anywhere;margin-top:2px}#chat.min #chatlog{display:none}
 #chatlog .sys{color:#e9cf94}#chatlog .enter{color:#c5bca8}#chatlog .me{font-style:italic;color:#dcc9dd}#chatlog .pm{color:#e6b4c0}
 .chatrow{display:flex;gap:5px;opacity:.72}.chatrow:focus-within,.chatrow:hover{opacity:1}#chatin{flex:1;min-width:0;font:500 15.5px 'Alegreya Sans',sans-serif;color:var(--text);background:rgba(24,17,13,.86);border:1px solid var(--edge);border-radius:3px;padding:5px 9px}
 .chatrow button{background:rgba(58,43,32,.9);border:1px solid var(--edge);border-radius:3px;padding:3px 8px;font-size:14px;font-weight:700}#chatSend{display:none}.chatrow:focus-within #chatSend{display:block}.chatrow:focus-within #chatMin{display:none}
 
-#toasts{position:fixed;top:92px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:5px;align-items:center;z-index:12;pointer-events:none;width:min(480px,90%)}
+#toasts{position:fixed;bottom:150px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:5px;align-items:center;z-index:12;pointer-events:none;width:min(480px,90%)}
 .toast{background:rgba(28,20,15,.94);border:1px solid var(--edge);border-left:3px solid var(--gold);border-radius:2px;padding:7px 15px;font-weight:700;box-shadow:0 5px 16px rgba(10,6,4,.4);animation:fade 3.6s forwards}
 @keyframes fade{0%{opacity:0;transform:translateY(-5px)}5%,86%{opacity:1;transform:none}100%{opacity:0}}
 #tip{position:fixed;pointer-events:none;background:rgba(28,20,15,.96);border:1px solid var(--line);border-radius:2px;padding:6px 10px;font-size:15px;line-height:1.3;max-width:270px;display:none;z-index:5}
 #invites{position:fixed;top:92px;right:14px;z-index:10;display:grid;gap:8px;justify-items:end}#invites p{margin-bottom:10px;font-size:18px}
-#found{position:fixed;top:112px;left:50%;transform:translateX(-50%);z-index:11;text-align:center;min-width:260px;animation:rise .35s}#found img{width:76px;height:76px}#found p{color:var(--dim)}
+#found{position:fixed;top:188px;left:50%;transform:translateX(-50%);z-index:11;text-align:center;min-width:260px;animation:rise .35s}#found img{width:76px;height:76px}#found p{color:var(--dim)}
 @keyframes rise{from{opacity:0;transform:translate(-50%,14px)}}
 
 .modal{position:fixed;inset:0;background:rgba(14,9,6,.5);display:grid;place-items:center;padding:14px;z-index:9}
@@ -128,8 +129,8 @@ html:not(.guided) #guide{left:50%;top:auto;bottom:18px;margin-left:-150px}
 .tcols{display:grid;grid-template-columns:1fr 1fr;gap:10px}.tbox{background:var(--well);border:1px solid var(--line);border-radius:3px;padding:4px 10px 10px;min-height:118px}.tbox h3{margin-top:6px}.tbox.ok{border-color:#86a24b;background:#1f2614}.foot{margin-top:16px}#trAddRow{margin-top:9px}#trAddRow .field{width:96px}#trInv{max-height:180px;overflow:auto}
 
 *{scrollbar-color:#5a4432 transparent;scrollbar-width:thin}
-@media (max-width:960px){#chat{bottom:104px;width:min(330px,calc(100% - 28px))}#chatlog{max-height:120px}}
-@media (max-width:700px){.logo{font-size:64px}#hud{flex-direction:column;inset:8px 8px auto}.tools>button{width:58px}#worldName{font-size:25px}#toasts{top:142px}.tcols{grid-template-columns:1fr}.filters,.sellform{flex-wrap:wrap}.filters select{flex:1}.howto{flex-direction:column}#chat{bottom:160px}#chatlog{max-height:84px}.item{grid-template-columns:40px 1fr auto;gap:8px}.item .btn{grid-column:1/-1}}
+@media (max-width:1180px){#chat{top:92px;width:min(480px,calc(100% - 28px))}#found{top:250px}}
+@media (max-width:700px){.logo{font-size:64px}#hud{flex-direction:column;inset:8px 8px auto}.tools>button{width:58px}#worldName{font-size:25px}.tcols{grid-template-columns:1fr}.filters,.sellform{flex-wrap:wrap}.filters select{flex:1}.howto{flex-direction:column}#chat{top:146px}#chatlog{max-height:84px}#found{top:270px}.item{grid-template-columns:40px 1fr auto;gap:8px}.item .btn{grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important}.toast{animation-duration:3.6s!important}}
 
 /* ---------- touch ---------- */
@@ -150,17 +151,17 @@ html:not(.guided) #guide{left:50%;top:auto;bottom:18px;margin-left:-150px}
 .touch #inv.open{z-index:8;width:min(620px,calc(100% - 16px))}.touch #inv.open #invGrid{max-height:46dvh;touch-action:pan-y}
 .touch #invInfo{flex-wrap:wrap}.touch #invInfo .grow{min-width:55%}.touch .btn.small{padding:7px 13px 9px}
 .touch .slot:hover{border-color:#3a2b20}.touch .slot.sel:hover{border-color:var(--gold)}
-.touch #chat{top:calc(66px + var(--st));bottom:auto;left:calc(12px + var(--sl));width:min(300px,44%);min-width:0;pointer-events:none}.touch #chatlog{max-height:84px;font-size:14.5px;-webkit-mask:none;mask:none;padding:0}.touch .chatrow{display:none}
-.touch #chat.typing{top:var(--st);left:0;right:0;width:auto;padding:8px calc(12px + var(--sr)) 10px calc(12px + var(--sl));background:rgba(28,20,15,.95);z-index:13;pointer-events:auto}.touch #chat.typing .chatrow{display:flex;opacity:1}.touch #chat.typing #chatlog{max-height:26dvh}.touch #chatin{font-size:16px;padding:9px 11px}.touch #chatSend{display:block;padding:5px 16px}.touch #chatMin{display:none}
+.touch #chat{top:calc(64px + var(--st));width:min(360px,46%);min-width:0;padding:2px 4px}.touch #chat:not(.typing):not(:has(#chatlog>div)){display:none}.touch #chatlog{max-height:60px;font-size:14.5px;-webkit-mask:none;mask:none;padding:0 3px}.touch .chatrow{display:none}
+.touch #chat.typing{top:var(--st);left:0;right:0;width:auto;transform:none;padding:8px calc(12px + var(--sr)) 10px calc(12px + var(--sl));background:rgba(28,20,15,.95);z-index:13;pointer-events:auto}.touch #chat.typing .chatrow{display:flex;opacity:1}.touch #chat.typing #chatlog{max-height:26dvh}.touch #chatin{font-size:16px;padding:9px 11px}.touch #chatSend{display:block;padding:5px 16px}.touch #chatMin{display:none}
 .touch .modal{padding:calc(6px + var(--st)) calc(6px + var(--sr)) calc(6px + var(--sb)) calc(6px + var(--sl))}.touch .box{padding:0 14px 16px;border-width:7px;max-height:calc(100dvh - 12px - var(--st) - var(--sb));overscroll-behavior:contain}
 .touch .box header{position:sticky;top:0;background:var(--ground);z-index:2;padding:12px 0 8px;margin-bottom:6px}.touch .box header h2{font-size:27px}.touch .x{padding:8px;margin:-4px -6px -4px 0}
 .touch .list,.touch #mkInv,.touch #trInv{max-height:none;overflow:visible}.touch .tabs button{padding:9px 11px 11px}.touch .slots{grid-template-columns:repeat(auto-fill,minmax(54px,1fr))}
-.touch #toasts{top:calc(66px + var(--st))}.touch #invInfo{padding-bottom:7px}.touch #invInfo .btn.small{padding:6px 11px 8px}.touch #tip{max-width:220px}.touch #found{top:calc(70px + var(--st));padding:10px 14px}.touch #found img{width:54px;height:54px}
+.touch #toasts{bottom:calc(96px + var(--sb))}.touch #invInfo{padding-bottom:7px}.touch #invInfo .btn.small{padding:6px 11px 8px}.touch #tip{max-width:220px}.touch #found{top:calc(70px + var(--st));padding:10px 14px}.touch #found img{width:54px;height:54px}
 .touch .screen{padding:calc(12px + var(--st)) 14px calc(12px + var(--sb))}
 @media (orientation:portrait){
   .touch .tools{flex-direction:column}.touch #more{top:0;right:calc(100% + 6px)}
   .touch #touch:not(.hidden){bottom:calc(92px + var(--sb))}.touch #inv{width:calc(100% - 12px)}
-  .touch #chat{top:calc(74px + var(--st));width:calc(100% - 96px)}.touch #toasts{top:calc(172px + var(--st))}.touch #found{top:calc(180px + var(--st))}
+  .touch #chat:not(.typing){top:calc(74px + var(--st));left:calc(10px + var(--sl));transform:none;width:calc(100% - 100px)}.touch #chatlog{max-height:84px}.touch #toasts{bottom:calc(216px + var(--sb))}.touch #found{top:calc(180px + var(--st))}
 }
 @media (orientation:landscape){
   .touch #inv:not(.open){width:calc(100% - 340px - var(--sl) - var(--sr));max-width:560px}
@@ -172,7 +173,7 @@ html:not(.guided) #guide{left:50%;top:auto;bottom:18px;margin-left:-150px}
 @media (max-height:500px){#menuScreen{place-items:stretch center}.browse{gap:6px}.browse .logo{font-size:36px}.goto{padding:7px 10px;border-width:6px}.goto p{margin-top:4px;font-size:14px}.orbs{grid-template-columns:repeat(auto-fill,minmax(124px,1fr))}}
 .touch #menuScreen{padding-bottom:0}
 .guided.touch #chat:not(.typing){display:none}.guided.touch #guide{padding:7px 10px 6px;border-width:5px}.guided.touch #guide h2{font-size:21px}.guided.touch #guide p{font-size:15px;min-height:0;margin:3px 0 6px}
-@media (orientation:portrait){.guided.touch #guide{left:calc(10px + var(--sl));top:calc(78px + var(--st));width:calc(100% - 100px)}.guided.touch #toasts{top:calc(250px + var(--st))}}
+@media (orientation:portrait){.guided.touch #guide{left:calc(10px + var(--sl));top:calc(78px + var(--st));width:calc(100% - 100px)}}
 @media (orientation:landscape){.guided.touch #guide{left:calc(10px + var(--sl));top:calc(66px + var(--st));width:290px}}
 
 /* ---------- thumbs: nothing smaller than about 42px, nothing out of reach ---------- */
@@ -188,10 +189,12 @@ html:not(.guided) #guide{left:50%;top:auto;bottom:18px;margin-left:-150px}
 @media (max-height:300px){.goto #wrandom{flex:0 0 auto}.goto .field{flex:1 1 40%}.goto p{display:none}}
 
 /* friends */
-.pal{display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid #35291f}.pal>i{flex:none;width:11px;height:11px;border-radius:50%;background:#4a3c30;margin-right:4px}.pal>i.on{background:#8fc04a;box-shadow:0 0 7px rgba(160,220,90,.6)}.pal .grow{min-width:0}.pal b{font-size:18px;display:block;overflow:hidden;text-overflow:ellipsis}.pal small{display:block;color:var(--dim);font-size:14.5px}
+.pal{display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid #35291f}.pal>i{flex:none;width:11px;height:11px;border-radius:50%;background:#4a3c30;margin-right:4px}.pal>i.on{background:#8fc04a;box-shadow:0 0 7px rgba(160,220,90,.6)}.pal .grow{min-width:0}.pal b{font-size:18px;display:block;overflow:hidden;text-overflow:ellipsis}.pal small{display:block;color:var(--dim);font-size:14.5px}.pal em{font-style:normal;font-weight:700;color:var(--gold)}
+.hide{display:flex;align-items:center;gap:11px;padding:9px 4px;cursor:pointer}.hide input{flex:none;width:22px;height:22px;accent-color:var(--moss)}.hide b,.hide small{display:block}.hide small{color:var(--dim);font-size:14.5px}
 #frList h3{margin:16px 0 2px}#frList>p{padding:22px 6px;text-align:center}
 #menuFriends{position:relative}#menuFriends em{position:absolute;top:-5px;right:-5px;width:13px;height:13px;border-radius:50%;background:var(--gold);border:2px solid var(--edge)}
 #moreBtn .askdot,.touch #friendsBtn{display:none}.touch #moreBtn .askdot:not(.hidden){display:block}html:not(.touch) #friendsBtn2{display:none}
 @media (max-width:700px){.goto #wrandom,.goto #menuFriends{flex:1 1 40%}.pal{flex-wrap:wrap}.pal .grow{flex:1 1 calc(100% - 40px)}.pal .btn{flex:1 1 0}}
 @media (max-height:300px){.goto #wrandom,.goto #menuFriends{flex:0 0 auto}}
 .touch #invites{top:calc(66px + var(--st));right:calc(10px + var(--sr))}@media (orientation:portrait){.touch #invites{right:calc(70px + var(--sr))}}
+@media (orientation:landscape) and (max-height:500px){.touch #chat:not(.typing){top:calc(63px + var(--st));background:rgba(20,14,10,.72)}.touch #chat:not(.typing) #chatlog{max-height:40px}}

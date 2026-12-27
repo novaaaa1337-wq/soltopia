@@ -343,7 +343,6 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { openChat(); e.preventDefault(); }
   if (e.code === 'KeyB' || e.code === 'KeyI') toggleInv();
   if (e.code === 'KeyM') openMarket(); if (e.code === 'KeyL') openAlmanac();
-  if (e.code === 'KeyR') die();
   if (/^Digit[1-9]$/.test(e.code)) { const id = invCells()[+e.code.slice(5) - 1]; if (id != null) selectItem(id); }
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 });

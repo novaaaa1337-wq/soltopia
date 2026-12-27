@@ -234,7 +234,7 @@ function drawPortrait(now) {
 setInterval(() => { if (isOpen('ppop') && !document.hidden) drawPortrait(performance.now()); }, 33);
 function renderInfo(m) {
   if (m.name !== popPlayer) return; const s = { ...m.stats, worlds: m.owns.length }, n = (v) => (v || 0).toLocaleString(), mine = m.name === myName; popP.worn = m.worn || {}; popAt = performance.now();
-  $('#ppRank').textContent = rankOf(m.level); const st = $('#ppStatus'); st.className = m.online ? 'on' : ''; st.textContent = m.online ? (m.world ? (m.world === world?.name ? 'Here with you' : `Playing in ${m.world}`) : 'In the menu') : m.seen ? `Last seen ${ago(m.seen)}` : 'Offline'; if (mine) st.textContent = 'This is you';
+  $('#ppRank').textContent = rankOf(m.level); const st = $('#ppStatus'); st.className = m.online ? 'on' : ''; st.textContent = m.online ? (m.world ? (m.world === world?.name ? 'Here with you' : `In world ${m.world}`) : m.hidden ? 'Online, world hidden' : 'Online, choosing a world') : m.seen ? `Last seen ${ago(m.seen)}` : 'Offline'; if (mine) st.textContent = 'This is you';
   friendButton(m.rel);
   const tile = (v, t) => `<div><b>${v}</b><small>${t}</small></div>`;
   $('#ppInfo').innerHTML = `<div class="lv"><b>Level ${m.level}</b><small>${m.level >= 125 ? 'Top level' : `${n(m.xp)} of ${n(m.need)} XP`}</small></div><div class="bar"><i style="width:${m.level >= 125 ? 100 : Math.min(100, m.xp / m.need * 100)}%"></i></div>
@@ -250,7 +250,7 @@ $('#ppMsg').onclick = () => { show('ppop', false); openChat(); $('#chatin').valu
 $('#ppKick').onclick = () => { send({ t: 'mod', act: 'kick', name: popPlayer }); show('ppop', false); };
 $('#ppBan').onclick = () => { if (performance.now() - banArmed > 4000) { banArmed = performance.now(); $('#ppBan').textContent = 'Tap again to ban'; return; } send({ t: 'mod', act: 'ban', name: popPlayer }); show('ppop', false); };
 // ======================= FRIENDS =======================
-let friends = { friends: [], asks: [], sent: [] }, popRel = 'none', sureAt = 0, sureWho = '';
+let friends = { friends: [], asks: [], sent: [], hide: false }, popRel = 'none', sureAt = 0, sureWho = '';
 // Buttons that undo a friendship want a second tap.
 function sure(b, who, text) { if (sureWho === who && performance.now() - sureAt < 4000) { sureWho = ''; return true; } sureWho = who; sureAt = performance.now(); b.textContent = text; return false; }
 const befriend = (act, name) => send({ t: 'friend', act, name });
@@ -259,14 +259,15 @@ $('#ppFriend').onclick = (e) => { if (popRel === 'friend') { if (sure(e.target, 
 function renderFriends() {
   const F = friends, n = F.asks.length; document.querySelectorAll('.askdot').forEach((e) => { e.classList.toggle('hidden', !n); }); if (isOpen('finvite') && !F.asks.some((a) => a.name === $('#finvite').dataset.from)) show('finvite', false);
   if (isOpen('ppop') && popPlayer) friendButton(popPlayer === myName ? 'me' : F.friends.some((a) => a.name === popPlayer) ? 'friend' : F.asks.some((a) => a.name === popPlayer) ? 'asked' : F.sent.includes(popPlayer) ? 'sent' : 'none');
-  if (!isOpen('friends')) return;
+  if (!isOpen('friends')) return; $('#frHide').checked = !!F.hide;
   const btn = (act, text, cls = '') => `<button class="btn small ${cls}" data-act="${act}">${text}</button>`, row = (a, sub, on, btns) => `<div class="pal" data-name="${esc(a.name)}" data-world="${esc(a.world || '')}"><i class="${on ? 'on' : ''}"></i><div class="grow"><b>${esc(a.name)}</b><small>${sub}</small></div>${btns}</div>`;
   const list = [...F.friends].sort((a, b) => b.online - a.online || b.seen - a.seen || a.name.localeCompare(b.name)), here = (a) => a.world && a.world === world?.name;
   $('#frCount').textContent = list.length ? `${list.filter((a) => a.online).length} of ${list.length} online` : '';
   $('#frList').innerHTML = (n ? `<h3>Wants to be friends</h3>${F.asks.map((a) => row(a, `Level ${a.level}`, a.online, btn('accept', 'Accept', 'go') + btn('decline', 'Decline'))).join('')}` : '')
-    + (list.length ? `<h3>Your friends</h3>${list.map((a) => row(a, `Level ${a.level}. ${here(a) ? 'Here with you' : a.world ? `Playing in ${esc(a.world)}` : a.online ? 'In the menu' : a.seen ? `Last seen ${ago(a.seen)}` : 'Offline'}`, a.online, (a.world && !here(a) ? btn('visit', 'Join', 'go') : '') + (a.online && world ? btn('msg', 'Message') : '') + btn('remove', 'Remove'))).join('')}` : n ? '' : '<p class="dim">Nobody here yet. Type a name above, or hold the Wrench and click the wrench beside a player to add them.</p>')
+    + (list.length ? `<h3>Your friends</h3>${list.map((a) => row(a, `Level ${a.level}. ${here(a) ? '<em>Here with you</em>' : a.world ? `In world <em>${esc(a.world)}</em>` : a.hidden ? 'Online, world hidden' : a.online ? 'Online, choosing a world' : a.seen ? `Last seen ${ago(a.seen)}` : 'Offline'}`, a.online, (a.world && !here(a) ? btn('visit', 'Join', 'go') : '') + (a.online && world ? btn('msg', 'Message') : '') + btn('remove', 'Remove'))).join('')}` : n ? '' : '<p class="dim">Nobody here yet. Type a name above, or hold the Wrench and click the wrench beside a player to add them.</p>')
     + (F.sent.length ? `<h3>Waiting for an answer</h3>${F.sent.map((name) => row({ name }, 'Request sent', false, btn('cancel', 'Cancel'))).join('')}` : '');
 }
+$('#frHide').onchange = (e) => send({ t: 'privacy', hide: e.target.checked });
 function openFriends() { closeModals(); show('friends'); renderFriends(); send({ t: 'friends' }); }
 for (const id of ['friendsBtn', 'friendsBtn2', 'menuFriends']) $('#' + id).onclick = openFriends;
 $('#frList').onclick = (e) => {

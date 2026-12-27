@@ -228,6 +228,7 @@ function cracks(x, y, f, v) {
 // ======================= DRAW LOOP =======================
 function label(t, x, y, size, col, align = 'center') { ctx.font = `700 ${size}px 'Alegreya Sans', sans-serif`; ctx.textAlign = align; ctx.lineJoin = 'round'; ctx.lineWidth = 2.6; ctx.strokeStyle = 'rgba(16,10,8,.78)'; ctx.strokeText(t, x, y); ctx.fillStyle = col; ctx.fillText(t, x, y); }
 const glow = (x, y, r, rgb, a) => { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2); };
+const onCard = (im) => { const c = canvas(im.width, im.height); c.getContext('2d').drawImage(im, 0, 0); return c; };   // a copy that stays on the graphics card, for anything drawn many times a frame
 let lavaPat = null;
 
 function render(now) {
@@ -253,7 +254,7 @@ function render(now) {
     }
   }
   if (lava.length) {
-    lavaPat ||= ctx.createPattern(lavaImg(), 'repeat'); ctx.save(); ctx.scale(.5, .5); const dx = Math.sin(now / 5200) * 26 + now / 260, dy = Math.sin(now / 3100) * 10; ctx.translate(dx, dy); ctx.fillStyle = lavaPat;
+    lavaPat ||= ctx.createPattern(onCard(lavaImg()), 'repeat'); ctx.save(); ctx.scale(.5, .5); const dx = Math.sin(now / 5200) * 26 + now / 260, dy = Math.sin(now / 3100) * 10; ctx.translate(dx, dy); ctx.fillStyle = lavaPat;
     for (const [x, y] of lava) { ctx.globalAlpha = .62 + Math.sin(now / 900 + x * .9 + y) * .16; const o = w.fg[(y - 1) * W + x] !== 3 ? 5 + Math.sin(now / 480 + x) * 2 : 0; ctx.fillRect(x * 64 - dx, y * 64 - dy + o, 64, 64 - o); } ctx.restore();
     if (world && Math.random() < .12) { const [x, y] = lava[Math.floor(Math.random() * lava.length)]; if (!w.fg[(y - 1) * W + x]) particles.push({ k: 'ember', x: x * TS + Math.random() * 32, y: y * TS, vx: (Math.random() - .5) * 14, vy: -24 - Math.random() * 30, s: 1.3, life: 0, max: 1.4 }); }
   }
