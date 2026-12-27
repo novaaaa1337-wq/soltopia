@@ -169,15 +169,15 @@ async function boot(resume = stayIn) {
   if (resume && token) send({ t: 'resume', token }); else showScreen('login');
 }
 
-setTimeout(addLegacyWallets, 500);
+setTimeout(async () => { addLegacyWallets(); await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]); walletsIn = true; reveal(); }, 350);
 renderWallets();
 boot();
 
 // ======================= LOOP =======================
-let last = performance.now();
+let last = performance.now(), began = 0;
 function frame(now) {
   const dt = Math.min(1 / 30, (now - last) / 1000); last = now;
-  update(dt, now); render(now);
+  update(dt, now); render(now); if (!terrainBusy || world || now - began > 1500) cv.classList.add('ready');       // the picture fades in once it is whole
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+texturesIn.then(() => { last = began = performance.now(); requestAnimationFrame(frame); });

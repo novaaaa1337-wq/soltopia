@@ -33,6 +33,8 @@ A/D move, W/Space/Up jump (twice with Angel Wings, hold to glide), S drops throu
 - **Breaking:** blocks drop gems, seeds or themselves. Walk over drops to collect them.
 - **Splicing:** plant a seed, then plant a *different* seed on it while it is still growing. If they match, the tree becomes a hybrid. A tree takes one splice, before it is fully grown. The almanac tracks what you have found; first discoveries give double XP. Recipes live in `public/items.js`.
 - **Market:** list items for Solana Locks. Listed items are held by the server, so they sell while you are offline. Proceeds wait until you collect them. 12 listings per player.
+- **Friends:** add someone from their profile, the Friends window or `/friend name`. You can see who is online and join their world.
+- **Leaving:** stand in the door and punch yourself (Fist selected), or use the Menu.
 - **Trading, chat, levels, death:** `/help` in chat lists the commands.
 - **Day and night:** a day lasts 12 minutes. Torches, lanterns, glowcaps and lava light their surroundings.
 

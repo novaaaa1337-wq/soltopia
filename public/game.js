@@ -60,7 +60,7 @@ const NET = {
     for (const k in dmg) delete dmg[k];
     particles.length = floaters.length = 0;
     me.x = m.door.x * TS + 6; me.y = m.door.y * TS + 2; me.vx = me.vy = 0; me.hp = 100; me.dead = 0;
-    showScreen('game'); cam.x = me.x + 10 - VW / 2; cam.y = me.y - VH * .55;
+    cameIn = performance.now(); showScreen('game'); cam.x = me.x + 10 - VW / 2; cam.y = me.y - VH * .55;
     $('#chatlog').innerHTML = ''; updateWorldName();
     const n = m.players.length; sysChat(`You're in ${m.name}. ${n ? `${n} other${n > 1 ? 's' : ''} here.` : 'Nobody else is here.'}${m.owner ? ` It belongs to ${m.owner}.` : ''}`);
   },
@@ -108,6 +108,8 @@ const NET = {
   trade_end(m) { tradeSt = null; $('#trade').classList.add('hidden'); if (m.reason === 'done') SND.coin(); toast(m.reason === 'done' ? 'Trade done.' : m.reason); },
   levelup(m) { const p = m.name === myName ? me : others[m.name]; if (!p) return; if (p !== me) p.level = m.level; SND.level(); glint(p.x + 10, p.y + 8, 18); floatText(p.x + 10, p.y - 24, `Level ${m.level}`, '#f3dca0'); },
   info(m) { renderInfo(m); },
+  friends(m) { friends = m; renderFriends(); },
+  friend_ask(m) { SND.pick(); askedBy(m.from); },
   market(m) { market = { list: new Map(m.listings.map((l) => [l.lid, l])), sales: m.sales, max: m.max }; proceeds = m.proceeds; renderMarket(); },
   market_add(m) { market?.list.set(m.l.lid, m.l); renderMarket(); },
   market_del(m) { market?.list.delete(m.lid); if (m.sale) market?.sales.push(m.sale); renderMarket(); },
@@ -248,6 +250,14 @@ function aimPunch(p, tx, ty) {
   p.f = dx < 0 ? -1 : 1; p.punchT = performance.now(); p.punchA = Math.atan2(dy, Math.abs(dx));
 }
 const ripe = (t) => sNow() - t.t >= SG.growMs(t.s);
+// Standing in the doorway, a bare-handed punch at yourself takes you back out to the worlds menu.
+const inDoorway = () => world && !me.dead && Math.floor((me.x + 10) / TS) === world.door.x && Math.floor((me.y + 15) / TS) === world.door.y;
+let cameIn = 0, leaving = 0;
+function leaveByDoor(w) {
+  if (selected !== 0 || !inDoorway() || Math.floor(w.x / TS) !== world.door.x || Math.floor(w.y / TS) !== world.door.y) return false;
+  const now = performance.now(); if (now - leaving < 1500 || now - cameIn < 700) return true;     // not the click that brought you in
+  leaving = now; const name = world.name; aimPunch(me, world.door.x, world.door.y); SND.swing(); mouse.down = false; hideTip(); setTimeout(() => { if (world?.name === name) leaveWorld(); }, 260); return true;
+}
 function act(tx, ty) {
   if (!world || me.dead || tx < 0 || ty < 0 || tx >= W || ty >= H || !inRange(tx, ty)) return;
   const i = ty * W + tx, f = world.fg[i], b = world.bg[i], tree = world.trees[i], it = ITEMS[selected];
@@ -302,14 +312,14 @@ function treeTip(t) {
 // Fingers on the world: one digs or builds, two zoom.
 const fingers = new Map(); let pinch = 0, pressT = 0;
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.max(24, Math.hypot(a[0] - b[0], a[1] - b[1])); };
-function press() { clearTimeout(pressT); pressT = 0; if (!world || me.dead) return; mouse.down = true; actAtMouse(); }
+function press() { clearTimeout(pressT); pressT = 0; if (!world || me.dead || leaveByDoor(worldMouse())) return; mouse.down = true; actAtMouse(); }
 function startPinch() { clearTimeout(pressT); pressT = 0; mouse.down = false; mouse.id = null; hover = null; hideTip(); pinch = spread(); }
 cv.addEventListener('pointermove', (e) => {
   if (fingers.has(e.pointerId)) { fingers.set(e.pointerId, [e.clientX, e.clientY]); if (pinch) { if (fingers.size > 1) { const d = spread(); zoomBy(d / pinch); pinch = d; } return; } }
   if (e.pointerType !== 'mouse' && e.pointerId !== mouse.id) return;
   setMouse(e); if (!world) return;
   const w = worldMouse(), tx = Math.floor(w.x / TS), ty = Math.floor(w.y / TS); hover = { x: tx, y: ty };
-  const t = world.trees[ty * W + tx]; if (t) showTip(e, treeTip(t)); else hideTip();
+  const t = world.trees[ty * W + tx]; if (t) showTip(e, treeTip(t)); else if (e.pointerType === 'mouse' && selected === 0 && inDoorway() && tx === world.door.x && ty === world.door.y) showTip(e, 'Punch yourself to leave'); else hideTip();
 });
 cv.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { hover = null; mouse.down = false; hideTip(); } });
 cv.addEventListener('pointerdown', (e) => {

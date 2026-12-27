@@ -18,7 +18,7 @@ const DATA = path.join(__dirname, 'data');
 fs.mkdirSync(path.join(DATA, 'worlds'), { recursive: true });
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const writeJSON = (f, v) => { fs.writeFileSync(f + '.tmp', JSON.stringify(v)); fs.renameSync(f + '.tmp', f); };
-const accounts = readJSON(path.join(DATA, 'accounts.json'), {});
+const accounts = Object.setPrototypeOf(readJSON(path.join(DATA, 'accounts.json'), {}), null);   // no prototype, so a name like __proto__ is just a name
 const worlds = new Map();          // name -> loaded world
 const sessions = new Set();
 let accountsDirty = false;
@@ -83,7 +83,7 @@ function sendInv(s) {
 // ---------------- levels ----------------
 const xpNeed = (lvl) => Math.floor(40 * Math.pow(lvl, 1.6));
 function migrate(acc) {
-  acc.level ??= 1; acc.xp ??= 0; acc.created ??= Date.now(); acc.slots ??= BASE_SLOTS; acc.proceeds ??= 0; acc.recipes ??= [];
+  acc.level ??= 1; acc.xp ??= 0; acc.created ??= Date.now(); acc.slots ??= BASE_SLOTS; acc.proceeds ??= 0; acc.recipes ??= []; acc.friends ??= []; acc.asks ??= [];
   acc.stats = { broken: 0, harvested: 0, planted: 0, spliced: 0, trades: 0, sold: 0, ...(acc.stats || {}) };
 }
 function stat(s, key, n = 1) { s.acc.stats[key] += n; accountsDirty = true; }
@@ -417,6 +417,41 @@ function privateMsg(s, to, text) {
   send(s, { t: 'chat', kind: 'pm_out', to: o.name, text });
 }
 
+// ---------------- friends ----------------
+// acc.friends: account keys, kept on both sides. acc.asks: requests waiting for this player's answer.
+const MAX_FRIENDS = 200, MAX_ASKS = 50;
+const keyOf = (n) => String(n || '').trim().toLowerCase();
+const sessionOf = (a) => [...sessions].find((o) => o.acc === a);
+const relation = (me, a) => { const k = keyOf(a.name), mine = keyOf(me.name); return me === a ? 'me' : me.friends?.includes(k) ? 'friend' : me.asks?.includes(k) ? 'asked' : a.asks?.includes(mine) ? 'sent' : 'none'; };
+function sendFriends(s) {
+  const mine = keyOf(s.name), row = (k) => { const a = accounts[k]; if (!a) return null; const o = sessionOf(a); return { name: a.name, level: a.level || 1, online: !!o, world: o?.world?.name || null, seen: a.seen || 0 }; };
+  send(s, { t: 'friends', friends: s.acc.friends.map(row).filter(Boolean), asks: s.acc.asks.map(row).filter(Boolean), sent: Object.values(accounts).filter((a) => a.asks?.includes(mine)).map((a) => a.name) });
+}
+function friend(s, act, to) {
+  const k = keyOf(to), mine = keyOf(s.name), a = accounts[k], me = s.acc; if (!k) return;
+  if (!a) return msg(s, `There is no player called ${String(to).trim().slice(0, 16)}.`);
+  if (a === me) return msg(s, "You can't befriend yourself.");
+  migrate(a); const o = sessionOf(a), drop = (l, x) => { const i = l.indexOf(x); if (i >= 0) l.splice(i, 1); return i >= 0; }, rel = relation(me, a);
+  if (act === 'add' && rel === 'asked') act = 'accept';           // they asked first, so this settles it
+  if (act === 'add') {
+    if (rel === 'friend') return msg(s, `You and ${a.name} are already friends.`);
+    if (rel === 'sent') return msg(s, `${a.name} hasn't answered yet.`);
+    if (Date.now() - (s.lastAsk || 0) < 1500) return msg(s, 'One request at a time, please.');
+    if (me.friends.length >= MAX_FRIENDS) return msg(s, 'Your friends list is full.');
+    if (a.asks.length >= MAX_ASKS) return msg(s, `${a.name} has too many requests waiting.`);
+    s.lastAsk = Date.now(); a.asks.push(mine); msg(s, `Friend request sent to ${a.name}.`); if (o) send(o, { t: 'friend_ask', from: s.name });
+  } else if (act === 'accept') {
+    if (rel !== 'asked') return;
+    if (me.friends.length >= MAX_FRIENDS || a.friends.length >= MAX_FRIENDS) return msg(s, `${me.friends.length >= MAX_FRIENDS ? 'Your' : `${a.name}'s`} friends list is full.`);
+    drop(me.asks, k); drop(a.asks, mine); me.friends.push(k); a.friends.push(mine);
+    msg(s, `You and ${a.name} are now friends.`); if (o) msg(o, `${s.name} accepted your friend request.`);
+  } else if (act === 'decline') { if (!drop(me.asks, k)) return; }   // quietly: the other player isn't told
+  else if (act === 'cancel') { if (!drop(a.asks, mine)) return; }
+  else if (act === 'remove') { if (!drop(me.friends, k)) return; drop(a.friends, mine); msg(s, `${a.name} is no longer on your friends list.`); }
+  else return;
+  accountsDirty = true; sendFriends(s); if (o) sendFriends(o);
+}
+
 // ---------------- messages ----------------
 const sessionTokens = readJSON(path.join(DATA, 'tokens.json'), {});   // token -> { wallet, exp }
 const TOKEN_TTL = 7 * 24 * 3600 * 1000;
@@ -437,7 +472,8 @@ function startSession(s, acc, token) {
   if (!token) { token = crypto.randomBytes(32).toString('hex'); sessionTokens[token] = { wallet: acc.wallet, exp: Date.now() + TOKEN_TTL }; saveTokens(); }
   endPlay(s); s.since = Date.now(); s.name = acc.name; s.acc = acc; s.token = token; s.pendingWallet = null;
   send(s, { t: 'hello', name: acc.name, wallet: acc.wallet, token, config: CONFIG, worlds: worldList(s), tut: acc.tut ?? null });
-  sendInv(s); market.purse(s);
+  sendInv(s); market.purse(s); sendFriends(s);
+  if (Date.now() - (acc.seen || 0) > 60000) for (const k of acc.friends) { const o = accounts[k] && sessionOf(accounts[k]); if (o) send(o, { t: 'chat', kind: 'sys', text: `Your friend ${acc.name} is online.` }); }
 }
 
 const handlers = {
@@ -489,7 +525,7 @@ const handlers = {
     const a = accounts[String(m.name || '').toLowerCase()]; if (!a) return;
     migrate(a);
     const online = [...sessions].find(o => o.acc === a);
-    send(s, { t: 'info', name: a.name, level: a.level, xp: a.xp, need: xpNeed(a.level), stats: a.stats, created: a.created,
+    send(s, { t: 'info', name: a.name, rel: relation(s.acc, a), level: a.level, xp: a.xp, need: xpNeed(a.level), stats: a.stats, created: a.created,
       worn: a.worn, world: online?.world?.name || null, online: !!online, seen: a.seen || 0, played: (a.played || 0) + (online?.since ? Date.now() - online.since : 0), recipes: (a.recipes || []).length, owns: [...index.keys()].filter((n) => ownerOf(n) === a.name).slice(0, 40) });
   },
   join(s, m) { joinWorld(s, m.world); },
@@ -539,6 +575,7 @@ const handlers = {
       case 'who': return sys(s.world ? `Players in ${s.world.name}: ${[...s.world.players].map((p) => p.name).join(', ')}` : 'You are not in a world.');
       case 'wave': case 'dance': case 'cheer': case 'cry': case 'laugh':
         if (s.world) bcast(s.world, { t: 'emote', name: s.name, e: cmd.toLowerCase() }); return;
+      case 'friend': return arg ? friend(s, 'add', rest[0]) : sys('Usage: /friend name');
       case 'kick': case 'ban': case 'unban': case 'bans': return moderate(s, cmd.toLowerCase(), rest[0], rest[1]);
       default: return sys(`Unknown command /${cmd}. Type /help for a list.`);
     }
@@ -571,6 +608,8 @@ const handlers = {
     addItem(s.acc, id, -n); fixWorn(s); sendInv(s);
   },
   tut(s, m) { const n = Math.floor(+m.step); if (n >= -1 && n < 50) { s.acc.tut = n; accountsDirty = true; } },
+  friend(s, m) { friend(s, m.act, m.name); },
+  friends(s) { sendFriends(s); },
   mod(s, m) { if (['kick', 'ban'].includes(m.act)) moderate(s, m.act, m.name); },
   die(s) {
     const now = Date.now();

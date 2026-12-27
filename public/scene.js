@@ -47,10 +47,10 @@ function menuWorld() {
 const scene = () => world || menuWorld();
 
 // ======================= TERRAIN CHUNKS =======================
-const CH = 10;
+const CH = 5;
 function touch(w, i) {                          // a block changed: rebake the chunks around it and relight
   const x = i % W, y = Math.floor(i / W); w._light = null; if (!w._chunks) return;
-  for (const dx of [-1, 1]) for (const dy of [-1, 1]) w._chunks.delete(Math.floor((x + dx) / CH) + ',' + Math.floor((y + dy) / CH));
+  for (const dx of [-1, 1]) for (const dy of [-1, 1]) { const c = w._chunks.get(Math.floor((x + dx) / CH) + ',' + Math.floor((y + dy) / CH)); if (c) c.stale = true; }
 }
 function nbr(w, layer, x, y) { return x < 0 || x >= W || y >= H ? -1 : y < 0 ? 0 : w[layer][y * W + x]; }
 function sideState(id, n, layer, w, x, y) {
@@ -65,21 +65,53 @@ function stampAt(g, w, layer, id, x, y) {
   const diag = (!s[0] && !s[3] && open(-1, -1) ? 1 : 0) | (!s[0] && !s[1] && open(1, -1) ? 2 : 0) | (!s[2] && !s[1] && open(1, 1) ? 4 : 0) | (!s[2] && !s[3] && open(-1, 1) ? 8 : 0);
   stampTile(g, id, x, y, s, diag);
 }
+// Terrain is composed on a plain memory canvas and handed to the graphics card once, finished.
+const CPX = CH * 64 + 4, bakeCv = canvas(CPX), bakeG = bakeCv.getContext('2d', { willReadFrequently: true });
+let shadowCv = null;
+function tileShadow() {                         // what one solid block casts on the wall behind it
+  if (shadowCv) return shadowCv; shadowCv = canvas(160); const g = shadowCv.getContext('2d', { willReadFrequently: true });
+  g.shadowColor = 'rgba(0,0,0,.85)'; g.shadowBlur = 26; g.shadowOffsetX = 5; g.shadowOffsetY = 9; g.fillStyle = '#0b0807'; g.fillRect(48, 48, 64, 64); return shadowCv;
+}
+const opaque = (id) => SG.isSolid(id) && CONNECT.has(id) && id !== 7;
+const around = (w, x, y, test) => { for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < W && Y < H && test(Y * W + X)) return true; } return false; };
 function bakeChunk(w, cx, cy) {
-  const c = canvas(CH * 64 + 4), g = c.getContext('2d'); g.translate(2 - cx * CH * 64, 2 - cy * CH * 64);   // 2px of overlap hides the joins
-  const x0 = Math.max(0, cx * CH - 1), x1 = Math.min(W - 1, cx * CH + CH), y0 = Math.max(0, cy * CH - 1), y1 = Math.min(H - 1, cy * CH + CH), tiles = [];
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const b = w.bg[y * W + x], f = w.fg[y * W + x]; if (b) stampAt(g, w, 'bg', b, x, y); if (f) tiles.push([f, x, y]); }
-  g.save(); g.globalCompositeOperation = 'source-atop'; g.shadowColor = 'rgba(0,0,0,.85)'; g.shadowBlur = 26; g.shadowOffsetX = 5; g.shadowOffsetY = 9; g.fillStyle = '#0b0807';
-  for (const [f, x, y] of tiles) if (SG.isSolid(f) && CONNECT.has(f) && f !== 7) g.fillRect(x * 64, y * 64, 64, 64); g.restore();
+  const g = bakeG; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, CPX, CPX); g.translate(2 - cx * CH * 64, 2 - cy * CH * 64);   // 2px of overlap hides the joins
+  const x0 = Math.max(0, cx * CH - 1), x1 = Math.min(W - 1, cx * CH + CH), y0 = Math.max(0, cy * CH - 1), y1 = Math.min(H - 1, cy * CH + CH), tiles = []; let any = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const b = w.bg[y * W + x], f = w.fg[y * W + x]; if (b && around(w, x, y, (i) => !opaque(w.fg[i]))) stampAt(g, w, 'bg', b, x, y);   // a wall buried in solid ground is never seen
+     if (f) tiles.push([f, x, y]); any ||= b || f; }
+  if (!any) return null;
+  g.save(); g.globalCompositeOperation = 'source-atop'; const sh = tileShadow();
+  for (const [f, x, y] of tiles) if (opaque(f) && around(w, x, y, (i) => w.bg[i] && !opaque(w.fg[i]))) g.drawImage(sh, x * 64 - 48, y * 64 - 48); g.restore();
   tiles.sort((a, b) => (PRIO[a[0]] ?? 9) - (PRIO[b[0]] ?? 9));
   for (const [f, x, y] of tiles) if (CONNECT.has(f)) stampAt(g, w, 'fg', f, x, y);
   for (const [f, x, y] of tiles) {
     if (f === 5 && !SG.isSolid(nbr(w, 'fg', x, y - 1))) g.drawImage(turf(Math.floor(hash01(x, y, 2) * 4)), x * 64, y * 64 - 14);
     if (OBJ[f]) g.drawImage(objImg(f), x * 64, y * 64 - 32, 64, 96);
   }
-  return c;
+  const c = canvas(CPX); c.getContext('2d').drawImage(bakeCv, 0, 0); return c;
 }
-function chunk(w, cx, cy) { const m = (w._chunks ||= new Map()), k = cx + ',' + cy; let c = m.get(k); if (!c) { m.set(k, (c = bakeChunk(w, cx, cy))); if (m.size > 48) m.delete(m.keys().next().value); } return c; }
+// Draws the visible terrain. Sections are baked a few milliseconds per frame so nothing ever stalls: an outdated one
+// stays up until its replacement is ready, and a missing one shows plain textures for a moment.
+const BAKE_MS = 5, KEEP = 170; let bakeCost = 0, aheadAt = 0, terrainBusy = true;
+function drawTerrain(w, x0, y0, x1, y1) {
+  const m = (w._chunks ||= new Map()), t0 = performance.now(), CS = CH * TS, ax = Math.floor(x0 / CH), bx = Math.floor(x1 / CH), ay = Math.floor(y0 / CH), by = Math.floor(y1 / CH), missing = []; let baked = 0;
+  const room = () => !baked || performance.now() - t0 < BAKE_MS, bake = (cx, cy, k) => { baked++; const t = performance.now(), e = { cv: bakeChunk(w, cx, cy), stale: false }; m.set(k, e); bakeCost += (performance.now() - t - bakeCost) * .2; return e; };
+  for (let cy = ay; cy <= by; cy++) for (let cx = ax; cx <= bx; cx++) {
+    const k = cx + ',' + cy; let e = m.get(k); if (!e) { missing.push([cx, cy, k]); continue; }
+    if (e.stale && room()) e = bake(cx, cy, k); else { m.delete(k); m.set(k, e); }     // most recently seen last
+    if (e.cv) ctx.drawImage(e.cv, cx * CS - 1, cy * CS - 1, CS + 2, CS + 2);
+  }
+  terrainBusy = missing.length > 0; const mx = (ax + bx) / 2, my = (ay + by) / 2; missing.sort((p, q) => Math.hypot(p[0] - mx, p[1] - my) - Math.hypot(q[0] - mx, q[1] - my));   // from the middle out
+  for (const [cx, cy, k] of missing) { if (room()) { const e = bake(cx, cy, k); if (e.cv) ctx.drawImage(e.cv, cx * CS - 1, cy * CS - 1, CS + 2, CS + 2); } else roughChunk(w, cx, cy); }
+  if (!baked && t0 - aheadAt > bakeCost * 8) ahead: for (let cy = Math.max(0, ay - 1); cy <= Math.min(Math.ceil(H / CH) - 1, by + 1); cy++) for (let cx = Math.max(0, ax - 1); cx <= Math.min(Math.ceil(W / CH) - 1, bx + 1); cx++) if (!m.has(cx + ',' + cy)) { bake(cx, cy, cx + ',' + cy); aheadAt = t0; break ahead; }   // get the next ones ready
+  const keep = Math.max(KEEP, (bx - ax + 3) * (by - ay + 3)); while (m.size > keep) m.delete(m.keys().next().value);
+}
+function roughChunk(w, cx, cy) {
+  for (let y = cy * CH; y < Math.min(H, cy * CH + CH); y++) for (let x = cx * CH; x < Math.min(W, cx * CH + CH); x++) {
+    const id = w.fg[y * W + x] || w.bg[y * W + x]; if (!CONNECT.has(id) || id === 7) continue; const tex = matCache[famOf(id)];
+    if (tex) ctx.drawImage(tex, (x & 3) * 64, (y & 3) * 64, 64, 64, x * TS, y * TS, TS + .5, TS + .5); else { ctx.fillStyle = shade(ITEMS[id].col, -.4); ctx.fillRect(x * TS, y * TS, TS + .5, TS + .5); }
+  }
+}
 
 // ======================= LIGHT =======================
 const LP = 6, LPT = 10, LWID = W + LP * 2, LHEI = H + LPT + LP, lightCv = canvas(LWID, LHEI), lightG = lightCv.getContext('2d');
@@ -205,10 +237,10 @@ function render(now) {
   for (const g of [screenG, worldG]) { g.setTransform(DPR * ZOOM, 0, 0, DPR * ZOOM, 0, 0); g.imageSmoothingQuality = 'high'; }
   ctx = screenG; drawSky(now, day); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgb(${day.sun.map((v) => v * 255 | 0)})`; ctx.fillRect(0, 0, VW, VH); ctx.globalCompositeOperation = 'source-over';
   ctx = worldG; ctx.clearRect(0, 0, VW, VH);
-  const sh = cam.shake > .1 ? cam.shake : 0, px = 1 / (DPR * ZOOM), ox = Math.round((cam.x + (Math.random() - .5) * sh) / px) * px, oy = Math.round((cam.y + (Math.random() - .5) * sh) / px) * px;
+  const sh = cam.shake > .1 ? cam.shake : 0, px = 1 / (DPR * ZOOM), snap = (v) => (world ? Math.round(v / px) * px : v), ox = snap(cam.x + (Math.random() - .5) * sh), oy = snap(cam.y + (Math.random() - .5) * sh);   // the slow drift behind the menus moves by less than a pixel at a time
   ctx.save(); ctx.translate(-ox, -oy);
-  const x0 = Math.max(0, Math.floor(cam.x / TS)), x1 = Math.min(W - 1, Math.floor((cam.x + VW) / TS)), y0 = Math.max(0, Math.floor(cam.y / TS)), y1 = Math.min(H - 1, Math.floor((cam.y + VH) / TS) + 1), CS = CH * TS;
-  for (let cy = Math.floor(y0 / CH); cy <= Math.floor(y1 / CH); cy++) for (let cx = Math.floor(x0 / CH); cx <= Math.floor(x1 / CH); cx++) ctx.drawImage(chunk(w, cx, cy), cx * CS - 1, cy * CS - 1, CS + 2, CS + 2);
+  const x0 = Math.max(0, Math.floor(cam.x / TS)), x1 = Math.min(W - 1, Math.floor((cam.x + VW) / TS)), y0 = Math.max(0, Math.floor(cam.y / TS)), y1 = Math.min(H - 1, Math.floor((cam.y + VH) / TS) + 1);
+  drawTerrain(w, x0, y0, x1, y1);
 
   // things that move: lava, trees, wild grass
   const lights = [], lava = [];
@@ -288,3 +320,25 @@ function speech(p, now, y) {
   ctx.fillStyle = 'rgba(244,236,218,.96)'; ctx.beginPath(); ctx.roundRect(x, top, w, h, 4); ctx.moveTo(p.x + 5, top + h); ctx.lineTo(p.x + 10, top + h + 6); ctx.lineTo(p.x + 14, top + h); ctx.fill(); ctx.fillStyle = '#2a2019'; ctx.textAlign = 'center'; lines.forEach((l, i) => ctx.fillText(l, p.x + 10, top + 14 + i * 12)); ctx.globalAlpha = 1;
 }
 function drawGhost(p, x, y, t, now) { const k = Math.min(1, t / 1100); ctx.save(); ctx.globalAlpha = (1 - k) * .8; ctx.filter = 'grayscale(1) brightness(1.5)'; ctx.translate(x + 10, y + 30); ctx.rotate(k * .5); ctx.translate(-x - 10, -y - 30); drawAvatar(ctx, { ...p, x: x + Math.sin(k * 9) * 3, y: y - k * 34, vx: 0, g: false, punchT: 0 }, now); ctx.restore(); }
+
+// Block textures are made by background workers. Without them (an old browser) each is made here when first needed.
+const texturesIn = new Promise((done) => {
+  const ids = [6, 1, 2, 20, 21, 10, 4, 3, 18, 9, 13, 12, 16, 22, 23, 28, 29, 17].filter((id) => CONNECT.has(id)); let left = ids.length; const crew = [], finish = () => { crew.forEach((w) => w.terminate()); done(); };
+  try {
+    const n = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1), ids.length);
+    for (let k = 0; k < n; k++) {
+      const w = new Worker('textures.js'); crew.push(w); w.onerror = finish;
+      w.onmessage = ({ data: { id, px } }) => {
+        const c = soft(TX); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px), TX, TX), 0, 0);
+        if (id === 3) lavaTex ||= c; else matCache[id] ||= c; if (!--left) finish();
+      };
+      w.postMessage(ids.filter((_, i) => i % n === k));
+    }
+  } catch { finish(); }
+  setTimeout(finish, 12000);
+});
+// The small things are drawn while the menus are up, one at a time, so none has to be made in the middle of play.
+texturesIn.then(() => {
+  const jobs = [tileShadow, () => turf(0), () => matImg(19)]; for (const id in OBJ) jobs.push(() => objImg(+id));
+  const next = () => { const j = jobs.shift(); if (!j) return; j(); (window.requestIdleCallback || setTimeout)(next, window.requestIdleCallback ? { timeout: 400 } : 30); }; setTimeout(next, 300);
+});

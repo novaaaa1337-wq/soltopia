@@ -4,6 +4,7 @@ const GLYPH = {
   market: 'M3 9l1.6-5h14.8L21 9v1.4a2.6 2.6 0 0 1-1.5 2.3V20h-15v-7.3A2.6 2.6 0 0 1 3 10.4zm4 4.2V18h4.2v-4.8zm6.4 0v3h3.2v-3zM8.8 5.6L8 9h3V5.6zm4.2 0V9h3l-.8-3.4z',
   almanac: 'M5 3h6.4c.4 0 .6.3.6.3s.2-.3.6-.3H19c1 0 1.6.6 1.6 1.6V18c0 1-.6 1.5-1.6 1.5h-5.2L12 21l-1.8-1.5H5c-1 0-1.6-.5-1.6-1.5V4.600C3.400 3.600 4 3 5 3zm7 4.200c-2.600-.4-4.300 1-4.200 3.700 2 .2 3.200-.4 3.600-1.500v6.200h1.200v-4.400c.5 1 1.600 1.500 3.300 1.300 0-2.400-1.400-3.600-3.900-3.200z',
   store: 'M8 7V6a4 4 0 0 1 8 0v1h3.400l1.200 13.400H3.400L4.600 7zm1.800 0h4.400V6a2.200 2.200 0 0 0-4.400 0zM8 9.400v2.200h1.800V9.400zm6.200 0v2.200H16V9.400z',
+  friends: 'M8.500 4a3.700 3.700 0 1 1 0 7.400 3.700 3.700 0 0 1 0-7.400zM1.500 19.500c0-4 3-6.600 7-6.600s7 2.600 7 6.600zM16.200 5.200a3.100 3.100 0 1 1-1 6c1.300-1.700 1.500-4 .4-5.900zM17.300 19.500c0-2.700-.9-4.900-2.500-6.400 4.200-.9 7.700 1.800 7.700 6.400z',
   more: 'M4 5.500h16v2.800H4zm0 5.100h16v2.800H4zm0 5.100h16v2.800H4z', chev: 'M12 6l8 9.500-2.300 2L12 10.700 6.300 17.500 4 15.500z', left: 'M16 3.500v17L5 12z', right: 'M8 3.500v17L19 12z',
   use: 'M13.500 2.500l8 8-3 3-2-2L6.300 21.700a1.700 1.700 0 0 1-2.400 0l-1.600-1.600a1.700 1.700 0 0 1 0-2.400L12.500 7.500l-2-2z',
   chat: 'M4 4.500h16v11.500h-8.500L6.500 20v-4H4z', x: 'M6.200 4.400L12 10.200l5.800-5.800 1.800 1.800L13.800 12l5.800 5.800-1.800 1.800L12 13.800l-5.800 5.800-1.800-1.800L10.200 12 4.400 6.200z',
@@ -14,14 +15,18 @@ const iconURLs = {};
 function iconURL(id) { if (iconURLs[id]) return iconURLs[id]; const c = canvas(96), g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; if (id === 'gem') drawGem(g, 48, 45, 92, 1, 1); else if (id === 'bag') drawBag(g, 4, 6, 88); else drawIcon(g, +id, 4, 4, 88); return (iconURLs[id] = c.toDataURL()); }
 const img = (id) => `<img src="${iconURL(id)}" alt="">`;
 document.querySelectorAll('[data-item]').forEach((e) => (e.src = iconURL(e.dataset.item)));
-{ const c = canvas(128), g = c.getContext('2d'); g.drawImage(matImg(6), 0, 0, 256, 256, 0, 0, 128, 128); g.fillStyle = 'rgba(46,24,12,.42)'; g.fillRect(0, 0, 128, 128); document.documentElement.style.setProperty('--timber', `url(${c.toDataURL()})`); }
+texturesIn.then(() => { const c = canvas(128), g = c.getContext('2d'); g.drawImage(matImg(6), 0, 0, 256, 256, 0, 0, 128, 128); g.fillStyle = 'rgba(46,24,12,.42)'; g.fillRect(0, 0, 128, 128); document.documentElement.style.setProperty('--timber', `url(${c.toDataURL()})`); });
 
 // ======================= SCREENS =======================
 const isOpen = (id) => !$('#' + id).classList.contains('hidden');
 const show = (id, on = true) => $('#' + id).classList.toggle('hidden', !on);
 function closeModal(m) { if (m.id === 'trade') return; if (m.id === 'market' && isOpen('market')) send({ t: 'market_close' }); m.classList.add('hidden'); }
 function closeModals() { document.querySelectorAll('.modal').forEach(closeModal); show('more', false); if (/BUTTON/.test(document.activeElement?.tagName)) document.activeElement.blur(); }
+// The page stays plain until the first screen is complete: which one it is, and which wallets are installed.
+let firstScreen = null, walletsIn = false;
+function reveal() { if (firstScreen && (walletsIn || firstScreen !== 'login')) document.documentElement.classList.remove('booting'); }
 function showScreen(which) {
+  firstScreen = which; reveal();
   show('loginScreen', which === 'login'); show('nameScreen', which === 'name'); show('menuScreen', which === 'menu');
   for (const id of ['hud', 'inv', 'chat', 'touch']) show(id, which === 'game');
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
@@ -45,7 +50,8 @@ $('#soundBtn').onclick = () => { SND.toggle(); soundLabel(); };
 $('#respawnBtn').onclick = () => { closeModals(); die(); };
 show('fullBtn', !!document.fullscreenEnabled); $('#fullBtn').onclick = () => { show('more', false); if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); };
 document.addEventListener('fullscreenchange', () => ($('#fullBtn').textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
-$('#exitBtn').onclick = () => { if (tradeSt) send({ t: 'trade_cancel' }); send({ t: 'leave' }); };
+function leaveWorld() { if (tradeSt) send({ t: 'trade_cancel' }); send({ t: 'leave' }); }
+$('#exitBtn').onclick = leaveWorld;
 
 // ======================= CHAT =======================
 function addChat(html, cls) {
@@ -54,7 +60,7 @@ function addChat(html, cls) {
 }
 const NAME_COLS = ['#a9d0de', '#b9d38a', '#e6bf7d', '#e2a3a0', '#c3b1e0', '#dfa878', '#9fd2ba'];
 const nameColor = (n) => (n === myName ? '#f3dca0' : NAME_COLS[strHash(n) % NAME_COLS.length]);
-const HELP = ['/msg name text sends a private message', '/r text answers the last one', '/me does something', '/who lists who is here', '/wave /dance /cheer /cry /laugh', '/respawn respawns you at the door', '/clear empties this log', 'In a world you own: /kick name, /ban name minutes, /unban name (or all), /bans'];
+const HELP = ['/msg name text sends a private message', '/r text answers the last one', '/me does something', '/who lists who is here', '/wave /dance /cheer /cry /laugh', '/friend name sends a friend request', '/respawn respawns you at the door', 'To leave, stand in the door and punch yourself', '/clear empties this log', 'In a world you own: /kick name, /ban name minutes, /unban name (or all), /bans'];
 function sendChat() {
   const i = $('#chatin'), t = i.value.trim(); i.value = ''; if (!t) return; const cmd = t.split(' ')[0].toLowerCase();
   if (cmd === '/help' || cmd === '/?') return HELP.forEach(sysChat); if (cmd === '/clear') { $('#chatlog').innerHTML = ''; return; } if (cmd === '/respawn') return die();
@@ -215,7 +221,7 @@ function openPlayer(p) {
   popPlayer = p.name; popP = { name: p.name, worn: p.worn || {} }; $('#ppName').textContent = p.name; $('#ppRank').textContent = p.level ? rankOf(p.level) : ''; $('#ppStatus').textContent = ''; $('#ppInfo').innerHTML = ''; $('#ppMore').innerHTML = '';
   const mine = p.name === myName, here = !!others[p.name], owner = world?.owner === myName;
   show('ppTrade', !mine && here); show('ppMsg', !mine); show('ppKick', !mine && here && owner); show('ppBan', !mine && owner); banArmed = 0; $('#ppBan').textContent = 'Ban for an hour';
-  send({ t: 'info', name: p.name }); drawPortrait(performance.now()); show('ppop');
+  show('ppFriend', false); send({ t: 'info', name: p.name }); drawPortrait(performance.now()); show('ppop');
 }
 // The portrait is alive: it breathes, blinks and waves hello.
 let popAt = 0;
@@ -229,6 +235,7 @@ setInterval(() => { if (isOpen('ppop') && !document.hidden) drawPortrait(perform
 function renderInfo(m) {
   if (m.name !== popPlayer) return; const s = { ...m.stats, worlds: m.owns.length }, n = (v) => (v || 0).toLocaleString(), mine = m.name === myName; popP.worn = m.worn || {}; popAt = performance.now();
   $('#ppRank').textContent = rankOf(m.level); const st = $('#ppStatus'); st.className = m.online ? 'on' : ''; st.textContent = m.online ? (m.world ? (m.world === world?.name ? 'Here with you' : `Playing in ${m.world}`) : 'In the menu') : m.seen ? `Last seen ${ago(m.seen)}` : 'Offline'; if (mine) st.textContent = 'This is you';
+  friendButton(m.rel);
   const tile = (v, t) => `<div><b>${v}</b><small>${t}</small></div>`;
   $('#ppInfo').innerHTML = `<div class="lv"><b>Level ${m.level}</b><small>${m.level >= 125 ? 'Top level' : `${n(m.xp)} of ${n(m.need)} XP`}</small></div><div class="bar"><i style="width:${m.level >= 125 ? 100 : Math.min(100, m.xp / m.need * 100)}%"></i></div>
     <div class="tiles">${tile(n(s.broken), 'blocks broken')}${tile(n(s.planted), 'seeds planted')}${tile(n(s.harvested), 'trees harvested')}${tile(n(s.spliced), 'trees spliced')}${tile(n(s.trades), 'trades')}${tile(n(s.sold), 'market sales')}</div>
@@ -242,6 +249,37 @@ $('#ppTrade').onclick = () => { send({ t: 'trade_req', to: popPlayer }); show('p
 $('#ppMsg').onclick = () => { show('ppop', false); openChat(); $('#chatin').value = `/msg ${popPlayer} `; };
 $('#ppKick').onclick = () => { send({ t: 'mod', act: 'kick', name: popPlayer }); show('ppop', false); };
 $('#ppBan').onclick = () => { if (performance.now() - banArmed > 4000) { banArmed = performance.now(); $('#ppBan').textContent = 'Tap again to ban'; return; } send({ t: 'mod', act: 'ban', name: popPlayer }); show('ppop', false); };
+// ======================= FRIENDS =======================
+let friends = { friends: [], asks: [], sent: [] }, popRel = 'none', sureAt = 0, sureWho = '';
+// Buttons that undo a friendship want a second tap.
+function sure(b, who, text) { if (sureWho === who && performance.now() - sureAt < 4000) { sureWho = ''; return true; } sureWho = who; sureAt = performance.now(); b.textContent = text; return false; }
+const befriend = (act, name) => send({ t: 'friend', act, name });
+function friendButton(rel) { popRel = rel; const b = $('#ppFriend'); show('ppFriend', rel !== 'me'); b.disabled = rel === 'sent'; b.classList.toggle('go', rel === 'asked'); b.textContent = { none: 'Add friend', sent: 'Request sent', asked: 'Accept friend request', friend: 'Remove friend' }[rel] || ''; }
+$('#ppFriend').onclick = (e) => { if (popRel === 'friend') { if (sure(e.target, popPlayer, 'Tap again to remove')) befriend('remove', popPlayer); } else befriend(popRel === 'asked' ? 'accept' : 'add', popPlayer); };
+function renderFriends() {
+  const F = friends, n = F.asks.length; document.querySelectorAll('.askdot').forEach((e) => { e.classList.toggle('hidden', !n); }); if (isOpen('finvite') && !F.asks.some((a) => a.name === $('#finvite').dataset.from)) show('finvite', false);
+  if (isOpen('ppop') && popPlayer) friendButton(popPlayer === myName ? 'me' : F.friends.some((a) => a.name === popPlayer) ? 'friend' : F.asks.some((a) => a.name === popPlayer) ? 'asked' : F.sent.includes(popPlayer) ? 'sent' : 'none');
+  if (!isOpen('friends')) return;
+  const btn = (act, text, cls = '') => `<button class="btn small ${cls}" data-act="${act}">${text}</button>`, row = (a, sub, on, btns) => `<div class="pal" data-name="${esc(a.name)}" data-world="${esc(a.world || '')}"><i class="${on ? 'on' : ''}"></i><div class="grow"><b>${esc(a.name)}</b><small>${sub}</small></div>${btns}</div>`;
+  const list = [...F.friends].sort((a, b) => b.online - a.online || b.seen - a.seen || a.name.localeCompare(b.name)), here = (a) => a.world && a.world === world?.name;
+  $('#frCount').textContent = list.length ? `${list.filter((a) => a.online).length} of ${list.length} online` : '';
+  $('#frList').innerHTML = (n ? `<h3>Wants to be friends</h3>${F.asks.map((a) => row(a, `Level ${a.level}`, a.online, btn('accept', 'Accept', 'go') + btn('decline', 'Decline'))).join('')}` : '')
+    + (list.length ? `<h3>Your friends</h3>${list.map((a) => row(a, `Level ${a.level}. ${here(a) ? 'Here with you' : a.world ? `Playing in ${esc(a.world)}` : a.online ? 'In the menu' : a.seen ? `Last seen ${ago(a.seen)}` : 'Offline'}`, a.online, (a.world && !here(a) ? btn('visit', 'Join', 'go') : '') + (a.online && world ? btn('msg', 'Message') : '') + btn('remove', 'Remove'))).join('')}` : n ? '' : '<p class="dim">Nobody here yet. Type a name above, or hold the Wrench and click the wrench beside a player to add them.</p>')
+    + (F.sent.length ? `<h3>Waiting for an answer</h3>${F.sent.map((name) => row({ name }, 'Request sent', false, btn('cancel', 'Cancel'))).join('')}` : '');
+}
+function openFriends() { closeModals(); show('friends'); renderFriends(); send({ t: 'friends' }); }
+for (const id of ['friendsBtn', 'friendsBtn2', 'menuFriends']) $('#' + id).onclick = openFriends;
+$('#frList').onclick = (e) => {
+  const b = e.target.closest('[data-act]'), r = b?.closest('.pal'); if (!b) return; const { name, world: to } = r.dataset, act = b.dataset.act;
+  if (act === 'visit') { closeModals(); return send({ t: 'join', world: to }); }
+  if (act === 'msg') { closeModals(); openChat(); $('#chatin').value = `/msg ${name} `; return; }
+  if (act === 'remove' && !sure(b, name, 'Sure?')) return; befriend(act, name);
+};
+const addTyped = () => { const i = $('#frName'), v = i.value.trim(); if (v) befriend('add', v); i.value = ''; }; $('#frAdd').onclick = addTyped; $('#frName').onkeydown = (e) => { if (e.key === 'Enter') addTyped(); };
+setInterval(() => { if (isOpen('friends') && !document.hidden) send({ t: 'friends' }); }, 5000);     // who is online, and where
+function askedBy(name) { $('#finvFrom').textContent = name; $('#finvite').dataset.from = name; show('finvite'); }
+$('#finvYes').onclick = () => { befriend('accept', $('#finvite').dataset.from); show('finvite', false); }; $('#finvNo').onclick = () => show('finvite', false);   // stays in the list until answered
+
 for (const [b, ok] of [['invYes', true], ['invNo', false]]) $('#' + b).onclick = () => { send({ t: 'trade_respond', from: $('#invite').dataset.from, ok }); show('invite', false); };
 function renderTrade() {
   const T = tradeSt; if (!T) return; $('#trTitle').textContent = `Trading with ${T.with}`; $('#trTheirsTitle').textContent = `${T.with} gives`;

@@ -8,6 +8,7 @@ const strHash = (s) => { let h = 7; for (const ch of String(s || '')) h = (Math.
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const canvas = (w, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const soft = (w, h = w) => { const c = canvas(w, h); c.getContext('2d', { willReadFrequently: true }); return c; };   // kept in memory: terrain is composed there, and copying back from the graphics card is slow
 const hexRGB = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const mix = (a, b, t) => { const p = hexRGB(a), q = hexRGB(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
 const shade = (hex, amt) => mix(hex, amt < 0 ? '#120d14' : '#fff6e0', Math.abs(amt));
@@ -46,7 +47,7 @@ const TX = 256;                           // one texture spans 4x4 tiles at 64px
 function material(fn, bump = 2.2, gloss = 0) {
   const hgt = new Float32Array(TX * TX), col = new Float32Array(TX * TX * 3), out = [0, 0, 0];
   for (let y = 0; y < TX; y++) for (let x = 0; x < TX; x++) { const i = y * TX + x; hgt[i] = fn(x / TX, y / TX, x, y, out); col[i * 3] = out[0]; col[i * 3 + 1] = out[1]; col[i * 3 + 2] = out[2]; }
-  const c = canvas(TX), g = c.getContext('2d'), im = g.createImageData(TX, TX), m = TX - 1;
+  const c = soft(TX), g = c.getContext('2d'), im = g.createImageData(TX, TX), m = TX - 1;
   for (let y = 0; y < TX; y++) for (let x = 0; x < TX; x++) {
     const i = y * TX + x;
     const nx = (hgt[y * TX + ((x - 1) & m)] - hgt[y * TX + ((x + 1) & m)]) * bump, ny = (hgt[((y - 1) & m) * TX + x] - hgt[((y + 1) & m) * TX + x]) * bump;
@@ -150,12 +151,12 @@ function brickwork(cols, mortar, seed) {
   }, 1.8);
 }
 const matCache = {};
-const matImg = (id) => (matCache[id] ||= (MATS[id === 5 ? 1 : id] || MATS[1])());
+const matImg = (id) => (id === 5 ? matImg(1) : (matCache[id] ||= (MATS[id] || MATS[1])()));
 let lavaTex = null;
 function lavaImg() {
   if (lavaTex) return lavaTex;
   const c = cells(31, 7), n = fbm(32, 6, 4), r = ramp(['#1c0906', '#4d1307', '#b8340a', '#f0761a', '#ffc04a', '#fff3b8']), o = [0, 0, 0];
-  const cv = canvas(TX), g = cv.getContext('2d'), im = g.createImageData(TX, TX);
+  const cv = soft(TX), g = cv.getContext('2d'), im = g.createImageData(TX, TX);
   for (let y = 0; y < TX; y++) for (let x = 0; x < TX; x++) { const u = x / TX, v = y / TX, a = n(u, v), p = c(u + a * .1, v + a * .1), k = (y * TX + x) * 4; r(clamp(1 - smooth(0, .42, p.seam) * .85 + (a - .5) * .7), o); im.data.set([o[0], o[1], o[2], 255], k); }
   g.putImageData(im, 0, 0); return (lavaTex = cv);
 }
@@ -175,7 +176,7 @@ const maskCache = new Map();
 function edgeMask(sides, diag, v, rough) {
   const key = sides.join('') + diag + '|' + v + rough;
   if (maskCache.has(key)) return maskCache.get(key);
-  const mask = canvas(TP), rim = canvas(TP), mg = mask.getContext('2d'), rg = rim.getContext('2d'), mi = mg.createImageData(TP, TP), ri = rg.createImageData(TP, TP);
+  const mask = canvas(TP), rim = canvas(TP), mg = mask.getContext('2d', { willReadFrequently: true }), rg = rim.getContext('2d', { willReadFrequently: true }), mi = mg.createImageData(TP, TP), ri = rg.createImageData(TP, TP);
   const [sT, sR, sB, sL] = sides, e = [0, 0, 0, 0], NO = edgeNoise;
   const off = (st, nz) => (st === 1 ? (rough ? .8 + nz * 6.5 : .6) : st === 2 ? -(1 + nz * 9) : 0);
   for (let py = 0; py < TP; py++) for (let px = 0; px < TP; px++) {
@@ -205,7 +206,7 @@ function edgeMask(sides, diag, v, rough) {
   mg.putImageData(mi, 0, 0); rg.putImageData(ri, 0, 0);
   const out = { mask, rim }; maskCache.set(key, out); return out;
 }
-const tmpT = canvas(TP), tmpG = tmpT.getContext('2d');
+const tmpT = canvas(TP), tmpG = tmpT.getContext('2d', { willReadFrequently: true });
 // Draws one block into a 64px-per-tile context whose origin is the world origin.
 function stampTile(g, id, tx, ty, sides, diag) {
   const X = tx * 64, Y = ty * 64;
@@ -230,7 +231,7 @@ function stampGlass(g, X, Y, s) {
 let turfImgs = null;
 function turf(v) {                            // grass cap: 64 wide, blades rise 14px above the block and hang over the soil
   if (!turfImgs) turfImgs = Array.from({ length: 4 }, (_, k) => {
-    const c = canvas(64, 48), g = c.getContext('2d'), r = rng(k * 71 + 3), nz = edgeNoise[k + 2];
+    const c = soft(64, 48), g = c.getContext('2d'), r = rng(k * 71 + 3), nz = edgeNoise[k + 2];
     for (let pass = 0; pass < 3; pass++) for (let i = 0; i < 90; i++) {
       const x = r() * 64, down = pass === 0, len = down ? 7 + nz[Math.floor(x)] * 14 * r() : 5 + r() * (pass === 2 ? 8 : 11), y0 = down ? 15 : 17 + r() * 5, lean = (r() - .5) * 6;
       g.strokeStyle = [['#27401b', '#31501f'], ['#456d28', '#527d2e'], ['#76a23c', '#9abf52']][pass][r() < .5 ? 0 : 1]; g.lineWidth = 1.4 + r() * 1.2; g.lineCap = 'round';
@@ -317,7 +318,7 @@ function padlock(c, body, trim, gem) {
 const objCache = {};
 function objImg(id) {                          // 128px canvas, 32 units wide, with 16 units of headroom
   if (objCache[id]) return objCache[id];
-  const c = canvas(128, 192), g = c.getContext('2d'); g.scale(4, 4); g.translate(0, 16); OBJ[id](g); return (objCache[id] = c);
+  const c = soft(128, 192), g = c.getContext('2d'); g.scale(4, 4); g.translate(0, 16); OBJ[id](g); return (objCache[id] = c);
 }
 
 // ======================= GEMS, SEEDS, TOOLS =======================

@@ -25,7 +25,7 @@ const STEPS = [
     return withItem(1001, 'Now plant it <b>on the same tree</b> while it\'s still small.', guide.tree); } },
   { title: 'Your backpack', when: () => invOpen, show: () => ({ text: by('Everything you own is in here. Open it with the arrow, or press <b>B</b>.', 'Everything you own is in here. Tap the arrow to open it.'), glow: '#invToggle' }) },
   { title: 'The store', when: () => isOpen('store'), show: () => ({ text: 'Gems buy <b>Solana Locks</b>, and locks buy everything else. Open the store for a look.', glow: '#storeBtn' }) },
-  { title: 'That\'s the basics', last: 1, when: () => false, show: () => ({ text: `Place a <b>Solana Lock</b> to make a world yours, so only you can build there. Hold the <b>Wrench</b> and click the wrench by a name to meet someone. ${by('Press <b>Enter</b> to chat.', 'Tap <b>Chat</b> to talk.')}` }) },
+  { title: 'That\'s the basics', last: 1, when: () => false, show: () => ({ text: `Place a <b>Solana Lock</b> to make a world yours, so only you can build there. Hold the <b>Wrench</b> and click the wrench by a name to meet someone. ${by('Press <b>Enter</b> to chat.', 'Tap <b>Chat</b> to talk.')} To leave a world, stand in the door and punch yourself.` }) },
 ];
 
 // ---------------- finding a good spot to point at ----------------
