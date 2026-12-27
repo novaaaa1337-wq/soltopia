@@ -41,14 +41,14 @@ const NET = {
   name_fail(m) { $('#nerr').textContent = m.text; $('#nbtn').disabled = false; },
   kicked() { stayIn = false; },
   resume_fail() { store('sg_token', null); backTo = null; showScreen('login'); $('#lerr').textContent = ''; },
-  logged_out() { store('sg_token', null); wallet?.disconnect(); wallet = null; walletAddr = null; myName = null; showScreen('login'); },
+  logged_out() { guide.step = null; guideDraw(); store('sg_token', null); wallet?.disconnect(); wallet = null; walletAddr = null; myName = null; showScreen('login'); },
   hello(m) {
     myName = m.name; stayIn = true; config = m.config; me.seed = Math.random() * 5000; linkedWallet = m.wallet;
     store('sg_token', m.token); clearTimeout(signInTimer); walletBusy(false); $('#lerr').textContent = '';
-    $('#menuWho').textContent = m.name; renderWorldList(m.worlds); showScreen('menu');
+    $('#menuWho').textContent = m.name; renderWorldList(m.worlds); showScreen('menu'); guideHello(m.tut);
     if (backTo) { send({ t: 'join', world: backTo }); backTo = null; }
   },
-  worlds(m) { renderWorldList(m.worlds); showScreen('menu'); },
+  worlds(m) { renderWorldList(m.worlds); showScreen('menu'); }, browse(m) { gotBrowse(m); },
   inv(m) {
     inv = m.inv; gems = m.gems; worn = m.worn; linkedWallet = m.wallet; level = m.level; xp = m.xp; xpNeed = m.need; slots = m.slots; upCost = m.upCost; layout = m.layout || []; recipes = new Set(m.recipes || []);
     refreshHUD(); if (tradeSt) renderTrade(); if (isOpen('store')) renderStore(); if (isOpen('market')) renderMarket(); if (isOpen('almanac')) renderAlmanac();
@@ -82,15 +82,15 @@ const NET = {
     else sysChat(`${m.by} spliced a ${ITEMS[m.res].name} tree.`);
   },
   punch(m) { const p = others[m.name]; if (p) aimPunch(p, m.x, m.y); },
-  drop_add(m) { if (world) world.drops[m.d.id] = m.d; },
+  drop_add(m) { if (world) { m.d.t0 = performance.now(); world.drops[m.d.id] = m.d; } },
   drop_del(m) {
-    if (!world) return; const d = world.drops[m.id]; delete world.drops[m.id]; if (d) glint(d.x, d.y, 4);
+    if (!world) return; const d = world.drops[m.id]; delete world.drops[m.id]; if (d) { glint(d.x, d.y, 4); const who = m.by === myName ? me : others[m.by]; if (who) particles.push({ k: 'fly', item: d.item, n: d.n, x: d.x, y: d.y, vx: 0, vy: 0, who, life: 0, max: .17 }); }
     if (m.by === myName) { if (m.item === 'gem') { SND.gem(); floatText(me.x + 10, me.y - 12, `+${m.n}`, '#f0a79c'); } else { SND.pick(); floatText(me.x + 10, me.y - 12, `${m.n > 1 ? m.n + ' ' : ''}${ITEMS[m.item].name}`); } }
   },
   drop_upd(m) { const d = world?.drops[m.id]; if (!d) return; d.n = m.n; if (m.by === myName) { SND.pick(); floatText(me.x + 10, me.y - 12, `${m.taken} ${ITEMS[m.item].name}`); } },
   pdie(m) { const p = others[m.name]; if (!p) return; p.ghost = performance.now(); p.gx = p.x; p.gy = p.y; dust(p.x + 10, p.y + 18, 12, '210,205,195'); },
   pjoin(m) { addOther(m.p); }, pleave(m) { const p = others[m.name]; if (p) dust(p.x + 10, p.y + 20, 8); delete others[m.name]; },
-  ppos(m) { const p = others[m.name]; if (!p) return; Object.assign(p, { tx: m.x, ty: m.y, vx: m.vx, f: m.f, g: m.g }); },
+  ppos(m) { const p = others[m.name]; if (!p) return; Object.assign(p, { tx: m.x, ty: m.y, vx: m.vx, f: m.f, g: m.g, seen: performance.now() }); },
   pwear(m) { if (m.name === myName) worn = m.worn; else if (others[m.name]) others[m.name].worn = m.worn; },
   chat(m) {
     const who = (n) => `<b style="color:${nameColor(n)}">${esc(n)}</b>`;
@@ -136,10 +136,59 @@ function die() {
 }
 function respawn() {
   if (!world) return;
-  me.x = world.door.x * TS + 6; me.y = world.door.y * TS + 2; me.vx = me.vy = 0; me.hp = 100; me.dead = 0; me.jumps = 0; dust(me.x + 10, me.y + 24, 8);
+  me.x = world.door.x * TS + 6; me.y = world.door.y * TS + 2; me.vx = me.vy = 0; me.hp = 100; me.dead = 0; me.jumps = 0; me.sq = me.sqv = 0; dust(me.x + 10, me.y + 24, 8);
   send({ t: 'pos', x: me.x, y: me.y, vx: 0, f: me.f, g: true }); lastPos = performance.now();
 }
-let jumpHeld = false, lastPos = 0, lastSent = '', stepAt = 0;
+const RUN = 235, GRAV = 1500;
+const toward = (v, to, by) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by));
+const snapX = () => { me.x = me.vx > 0 ? Math.floor((me.x + me.w - EPS) / TS) * TS - me.w : (Math.floor(me.x / TS) + 1) * TS; };
+function stepMe(h, now, dir, J, D) {
+  if (rectHits(me.x, me.y, me.w, me.h)) {              // a block appeared where we stand: slip out the shortest way
+    out: for (let r = 1; r <= TS; r++) for (const [ax, ay] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) if (!rectHits(me.x + ax * r, me.y + ay * r, me.w, me.h)) { me.x += ax * r; me.y += ay * r; break out; }
+  }
+  const icy = me.g && tileAt(Math.floor((me.x + 10) / TS), Math.floor((me.y + me.h + 2) / TS)) === 17, turning = dir && me.vx * dir < 0, was = me.g;
+  // running: quick to start, quicker to turn, less grip in the air and hardly any on ice
+  const grip = icy ? (dir ? 420 : 150) : me.g ? (turning ? 3300 : dir ? 1750 : 2300) : dir ? (turning ? 2000 : 1350) : 620;
+  if (turning && me.g && !icy && Math.abs(me.vx) > 170 && now - (me.skid || 0) > 260) { me.skid = now; dust(me.x + 10 + Math.sign(me.vx) * 8, me.y + 29, 4); }
+  me.vx = toward(me.vx, dir * RUN, grip * h); if (dir) me.f = dir;
+  // jumping: early presses are remembered, and there's a moment of grace after leaving an edge
+  if (me.g) { me.lastGround = now; me.jumps = 0; }
+  if (now - me.jumpBuf < 120) {
+    if (me.jumps === 0 && now - me.lastGround < 100) { me.vy = -512; me.jumps = 1; me.jumpBuf = me.lastGround = 0; me.jumpNew = false; me.g = false; me.sqv = -2.6; SND.jump(); dust(me.x + 10, me.y + 30, 3); }
+    else if (me.jumpNew && worn.back === 240 && me.jumps < 2) { me.vy = -470; me.jumps = 2; me.jumpBuf = 0; me.jumpNew = false; me.sqv = -2.2; SND.jump(); dust(me.x + 10, me.y + 28, 6, '230,228,220'); }
+  }
+  // gravity: light at the top of a held jump, heavier on the way down
+  me.glide = worn.back === 240 && J && !me.g && me.vy > 60 && me.jumps > 1;
+  const g = me.glide ? 700 : J && Math.abs(me.vy) < 70 ? GRAV * .62 : me.vy > 0 ? GRAV * 1.22 : GRAV, top = me.glide ? 125 : 780, v0 = me.vy;
+  me.vy = me.glide && me.vy > top ? toward(me.vy, top, 2600 * h) : Math.min(top, me.vy + g * h);
+  me.x += me.vx * h;
+  if (rectHits(me.x, me.y, me.w, me.h)) {
+    let up = 0; if (!me.g && dir && me.vy > -120) for (let r = 1; r <= 7 && !up; r++) if (!rectHits(me.x, me.y - r, me.w, me.h)) up = r;
+    if (up) { me.y -= up; me.vy = Math.min(me.vy, 0); } else { snapX(); me.vx = 0; }      // feet just short of a ledge still make it
+  }
+  const prevBottom = me.y + me.h, fall = me.vy; me.y += (v0 + me.vy) / 2 * h;
+  if (rectHits(me.x, me.y, me.w, me.h)) {
+    let side = 0; if (fall < 0) for (let r = 1; r <= 8 && !side; r++) for (const q of [r, -r]) if (!side && !rectHits(me.x + q, me.y, me.w, me.h)) side = q;
+    if (side) me.x += side;                              // clipping a corner with your head slides you round it
+    else { me.y = fall > 0 ? Math.floor((me.y + me.h - EPS) / TS) * TS - me.h : (Math.floor(me.y / TS) + 1) * TS; me.vy = 0; }
+  } else if (me.vy > 0 && !D) {                          // one-way platforms
+    const ty = Math.floor((me.y + me.h - EPS) / TS); if (prevBottom <= ty * TS + .5 && platformRow(ty)) { me.y = ty * TS - me.h; me.vy = 0; }
+  }
+  const row = Math.round((me.y + me.h) / TS); me.g = me.vy >= 0 && (rectHits(me.x, me.y + 1, me.w, me.h) || (!D && Math.abs((me.y + me.h) / TS - row) < .02 && platformRow(row)));
+  if (me.g) me.glide = false; if (me.g && !was && fall > 260) { SND.land(); dust(me.x + 10, me.y + 30, 4 + Math.min(8, fall / 90)); }
+}
+// Everything about how a body carries itself: stride, lean, squash on landing, the swing of a cape.
+function animate(p, dt, vy) {
+  if (!(dt > 0)) return; const to = (key, v, rate) => (p[key] = (p[key] ?? v) + (v - (p[key] ?? v)) * Math.min(1, dt * rate)), sp = Math.abs(p.vx || 0);
+  const was = p.walk; p.walk += p.g ? sp * dt * .088 : 0; p.run ??= 0; p.airK ??= 0; to('run', p.g && sp > 14 ? Math.min(1, .35 + sp / 300) : 0, 16); to('airK', p.g ? 0 : 1, p.g ? 24 : 15); to('vyS', p.g ? 0 : vy, 16);
+  if (p === me && p.g && sp > 60 && Math.floor(p.walk / Math.PI) !== Math.floor(was / Math.PI)) SND.step();
+  if (p.g && p.wasG === false) p.sqv = (p.sqv || 0) + clamp((p.fallV || 0) / 780) * 5.2; p.wasG = p.g; p.fallV = p.g ? 0 : Math.max(0, vy);
+  const h = Math.min(dt, .03); p.sqv = ((p.sqv || 0) - (p.sq || 0) * 520 * h) * Math.exp(-17 * h); p.sq = (p.sq || 0) + p.sqv * h;
+  p.fs ??= p.f; p.fs = toward(p.fs, p.f, dt * 15); const acc = (p.vx - (p.vxL ?? p.vx)) / dt; p.vxL = p.vx;
+  to('lean', p.g ? clamp(sp / RUN) * .07 + clamp(acc * p.f / 2600, -1, 1) * .1 : clamp(p.vx * p.f / RUN, -1, 1) * .05, 13); to('capeR', clamp(sp / RUN) * .55 + clamp((p.vyS || 0) / 700, -.2, 1) * .6, 8);
+  p.gd = 999; if (!p.g) { const x = Math.floor((p.x + 10) / TS), y0 = Math.floor((p.y + 29) / TS); for (let y = y0; y < y0 + 6; y++) if (solidAt(x, y) || SG.isPlatform(tileAt(x, y))) { p.gd = Math.max(0, y * TS - p.y - 30); break; } }
+}
+let jumpHeld = false, lastPos = 0, lastSent = '';
 
 function update(dt, now) {
   for (const p of particles) {
@@ -154,36 +203,10 @@ function update(dt, now) {
   const L = !typing && (keys.ArrowLeft || keys.KeyA || keys.left), R = !typing && (keys.ArrowRight || keys.KeyD || keys.right);
   const J = !typing && (keys.ArrowUp || keys.KeyW || keys.Space || keys.jump), D = !typing && (keys.ArrowDown || keys.KeyS || keys.down);
   if (!me.dead) {
-    const target = ((R ? 1 : 0) - (L ? 1 : 0)) * 230, foot = Math.floor((me.y + me.h + 2) / TS), icy = me.g && (tileAt(Math.floor((me.x + 10) / TS), foot) === 17);
-    me.vx += (target - me.vx) * Math.min(1, dt * (icy ? 1.8 : me.g ? 18 : 8));
-    if (Math.abs(me.vx) < 3) me.vx = 0;
-    if (target) me.f = Math.sign(target);
-
-    // jumping: buffered presses + a little coyote time so jumps never get eaten
-    const pressed = J && !jumpHeld; jumpHeld = J;
-    if (pressed) me.jumpBuf = now;
-    if (me.g) { me.lastGround = now; me.jumps = 0; }
-    if (now - me.jumpBuf < 120) {
-      if (me.jumps === 0 && now - me.lastGround < 100) { me.vy = -520; me.jumps = 1; me.jumpBuf = 0; me.lastGround = 0; SND.jump(); dust(me.x + 10, me.y + 30, 3); }
-      else if (pressed && worn.back === 240 && me.jumps < 2) { me.vy = -470; me.jumps = 2; me.jumpBuf = 0; SND.jump(); dust(me.x + 10, me.y + 28, 6, '230,228,220'); }
-    }
-    if (!J && me.vy < -200) me.vy += 1600 * dt;       // short hop when the key is released early
-    me.vy = Math.min(820, me.vy + 1500 * dt);
-
-    me.x += me.vx * dt;
-    if (rectHits(me.x, me.y, me.w, me.h)) { me.x = me.vx > 0 ? Math.floor((me.x + me.w - EPS) / TS) * TS - me.w : (Math.floor(me.x / TS) + 1) * TS; me.vx = 0; }
-    const prevBottom = me.y + me.h, fall = me.vy, was = me.g;
-    me.y += me.vy * dt;
-    if (rectHits(me.x, me.y, me.w, me.h)) {
-      me.y = me.vy > 0 ? Math.floor((me.y + me.h - EPS) / TS) * TS - me.h : (Math.floor(me.y / TS) + 1) * TS;
-      me.vy = 0;
-    } else if (me.vy > 0 && !D) {                      // one-way platforms
-      const ty = Math.floor((me.y + me.h - EPS) / TS);
-      if (prevBottom <= ty * TS + .5 && platformRow(ty)) { me.y = ty * TS - me.h; me.vy = 0; }
-    }
-    me.g = me.vy >= 0 && (rectHits(me.x, me.y + 1, me.w, me.h) || (!D && Math.abs((me.y + me.h) / TS - Math.round((me.y + me.h) / TS)) < .02 && platformRow(Math.round((me.y + me.h) / TS))));
-    if (me.g && !was && fall > 260) { SND.land(); dust(me.x + 10, me.y + 30, 4 + Math.min(8, fall / 90)); }
-    if (me.g && Math.abs(me.vx) > 60 && now - stepAt > 230) { stepAt = now; SND.step(); }
+    // Short steps of equal length, so movement is the same on every screen however fast it draws.
+    const dir = (R ? 1 : 0) - (L ? 1 : 0), n = Math.max(1, Math.ceil(dt * 120)); if (J && !jumpHeld) { me.jumpBuf = now; me.jumpNew = true; }
+    if (!J && jumpHeld && me.vy < -170 && me.jumps) me.vy *= .5;        // letting go early makes a short hop
+    jumpHeld = J; for (let s = 0; s < n; s++) stepMe(dt / n, now, dir, J, D); me.jumpNew = false;
 
     // hazards: spikes kill, lava burns (three touches and you're gone); health slowly comes back
     let hz = null;
@@ -194,16 +217,17 @@ function update(dt, now) {
         else if (it?.hurt && !hz) hz = 'lava';
       }
     if (hz === 'kill') die();
-    else if (hz === 'lava' && now - me.hurtT > 500) { me.hp -= 34; me.vy = -480; me.hurtT = now; cam.shake = 3; SND.hurt(); burst(me.x + 10, me.y + 28, '#f0761a', 9); if (me.hp <= 0) die(); }
+    else if (hz === 'lava' && now - me.hurtT > 500) { me.hp -= 34; me.vy = -480; me.vx = -me.f * 150; me.g = false; me.hurtT = now; cam.shake = 3; SND.hurt(); burst(me.x + 10, me.y + 28, '#f0761a', 9); if (me.hp <= 0) die(); }
     else if (now - me.hurtT > 3000) me.hp = Math.min(100, me.hp + 25 * dt);
     if (me.y > H * TS) die();
   }
-  me.walk += Math.abs(me.vx) * dt * .045;
+  me.worn = worn; me.look = isTouch() || me.dead ? 0 : Math.atan2(mouse.y + cam.y - me.y - 8, Math.max(24, Math.abs(mouse.x + cam.x - me.x - 10))); animate(me, dt, me.vy);
 
   // remote players: smooth toward target
   for (const p of Object.values(others)) {
     const k = p.ghost && performance.now() - p.ghost < 1200 ? 1 : Math.min(1, dt * 14);
-    p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.walk += Math.abs(p.vx) * dt * .045;
+    if (now - p.seen < 140 && !solidAt(Math.floor((p.tx + (p.vx > 0 ? 21 : -1)) / TS), Math.floor((p.ty + 15) / TS))) p.tx += p.vx * dt;   // carry on between updates
+    const y0 = p.y; p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; if (dt > 0) p.vyR = (p.vyR || 0) + ((p.y - y0) / dt - (p.vyR || 0)) * Math.min(1, dt * 18); animate(p, dt, p.g ? 0 : p.vyR);
   }
 
   // camera looks slightly ahead
@@ -243,6 +267,13 @@ function act(tx, ty) {
   if (place) { hideTip(); send({ t: 'place', x: tx, y: ty, id: selected }); }
   else if (selected === 0 || it?.type === 'wear') { SND.swing(); send({ t: 'punch', x: tx, y: ty, tool: selected }); }
 }
+// With the Wrench in hand a wrench shows beside every name. That icon is the only way into a profile.
+const wrenchAt = new Map();                      // name -> centre of the icon, set as names are drawn
+function wrenchHit(w, touch) {
+  if (selected !== WRENCH) return null; let best = null, near = Math.max(9, (touch ? 24 : 13) / ZOOM);
+  for (const [name, [x, y]] of wrenchAt) { const d = Math.hypot(w.x - x, w.y - y); if (d < near) { near = d; best = name; } }
+  return best === null ? null : best === myName ? { ...me, name: myName, worn, level } : others[best] || null;
+}
 function worldMouse() { return { x: mouse.x + cam.x, y: mouse.y + cam.y }; }
 function actAtMouse() { lastAct = performance.now(); const w = worldMouse(); act(Math.floor(w.x / TS), Math.floor(w.y / TS)); }
 // The Use button (touch): works on the block in front of you, or below you while the pad is held down.
@@ -251,7 +282,6 @@ function useAhead() {
   const x = Math.floor((me.x + 10) / TS), y = Math.floor((me.y + 15) / TS), it = ITEMS[selected], hit = !selected || selected === WRENCH || it.type === 'wear', near = (tx) => Math.floor(((me.f > 0 ? me.x + 20 : me.x) + me.f * 6) / TS) === tx ? tx : x + me.f;
   const f = near(x + me.f), any = (a, b) => tileAt(a, b) || world.trees[b * W + a], spots = keys.down ? [[x, y + 1]] : [[f, y], [f, y + 1], [f, y - 1]];
   const t = spots.find(([a, b]) => (hit ? any(a, b) : it.type === 'seed' ? !tileAt(a, b) : !any(a, b))) || (hit && world.bg[y * W + f] ? [f, y] : spots[0]);
-  if (hit && selected !== WRENCH) for (const p of Object.values(others)) if (Math.abs(p.x - me.x - me.f * 24) < 26 && Math.abs(p.y - me.y) < 24 && !any(f, y)) return openPlayer(p);
   hover = { x: t[0], y: t[1] }; act(t[0], t[1]);
 }
 function setMouse(e) { mouse.cx = e.clientX; mouse.cy = e.clientY; mouse.x = e.clientX / ZOOM; mouse.y = e.clientY / ZOOM; }
@@ -269,7 +299,13 @@ function treeTip(t) {
   return `${esc(a)} + ${esc(b)}<br><b class="gold">${recipes.has(SG.recipeKey(t.s, it.of)) ? 'Makes ' + esc(ITEMS[res].name) : 'Something new. Try it.'}</b>`;
 }
 
+// Fingers on the world: one digs or builds, two zoom.
+const fingers = new Map(); let pinch = 0, pressT = 0;
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.max(24, Math.hypot(a[0] - b[0], a[1] - b[1])); };
+function press() { clearTimeout(pressT); pressT = 0; if (!world || me.dead) return; mouse.down = true; actAtMouse(); }
+function startPinch() { clearTimeout(pressT); pressT = 0; mouse.down = false; mouse.id = null; hover = null; hideTip(); pinch = spread(); }
 cv.addEventListener('pointermove', (e) => {
+  if (fingers.has(e.pointerId)) { fingers.set(e.pointerId, [e.clientX, e.clientY]); if (pinch) { if (fingers.size > 1) { const d = spread(); zoomBy(d / pinch); pinch = d; } return; } }
   if (e.pointerType !== 'mouse' && e.pointerId !== mouse.id) return;
   setMouse(e); if (!world) return;
   const w = worldMouse(), tx = Math.floor(w.x / TS), ty = Math.floor(w.y / TS); hover = { x: tx, y: ty };
@@ -277,18 +313,17 @@ cv.addEventListener('pointermove', (e) => {
 });
 cv.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { hover = null; mouse.down = false; hideTip(); } });
 cv.addEventListener('pointerdown', (e) => {
-  const touch = e.pointerType !== 'mouse'; if (touch) { if (mouse.down) return; useTouch(); }
+  const touch = e.pointerType !== 'mouse'; if (touch) { useTouch(); if (!world) return; fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size === 2) return startPinch(); if (fingers.size > 2) return; }
   setMouse(e); if (!world) return; mouse.id = e.pointerId;
   $('#chatin').blur();
   const w = worldMouse(); if (touch) { hover = { x: Math.floor(w.x / TS), y: Math.floor(w.y / TS) }; const t = world.trees[hover.y * W + hover.x]; if (t) showTip(e, treeTip(t)); else hideTip(); }
-  const social = selected === 0 || selected === WRENCH || ITEMS[selected].type === 'wear';
-  for (const p of Object.values(others)) if (social && w.x >= p.x - 4 && w.x <= p.x + 24 && w.y >= p.y - 12 && w.y <= p.y + 30) return openPlayer(p);
-  if (!touch && w.x >= me.x && w.x <= me.x + 20 && w.y >= me.y - 12 && w.y <= me.y + 30 && (selected === WRENCH || (selected === 0 && w.y <= me.y + 12))) return openPlayer({ ...me, name: myName, worn });
-  mouse.down = true; actAtMouse();
+  if (selected === WRENCH) { const p = wrenchHit(w, touch); if (p) { SND.click(); return openPlayer(p); } }
+  if (touch) return void (pressT = setTimeout(press, 70));   // a beat to see whether a second finger is coming to pinch
+  press();
 });
-for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, (e) => { if (e.pointerId !== mouse.id) return; mouse.down = false; if (e.pointerType !== 'mouse') { mouse.id = null; setTimeout(() => { if (!mouse.down) { hover = null; hideTip(); } }, 900); } });
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, (e) => { if (fingers.delete(e.pointerId) && pinch) { if (!fingers.size) pinch = 0; return; } if (e.pointerId !== mouse.id) return; if (pressT && ev === 'pointerup') press(); clearTimeout(pressT); pressT = 0; mouse.down = false; if (e.pointerType !== 'mouse') { mouse.id = null; setTimeout(() => { if (!mouse.down) { hover = null; hideTip(); } }, 900); } });
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
-cv.addEventListener('wheel', (e) => { if (!world) return; const ids = invIds(); const k = ids.indexOf(selected) + Math.sign(e.deltaY); selectItem(ids[(k + ids.length) % ids.length]); }, { passive: true });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); if (world) zoomBy(Math.exp(-Math.max(-150, Math.min(150, e.deltaY * (e.deltaMode ? 33 : 1))) * (e.ctrlKey ? .008 : .0014))); }, { passive: false });   // a trackpad pinch arrives as ctrl+wheel
 
 addEventListener('keydown', (e) => {
   if (document.activeElement === $('#chatin')) { if (e.key === 'Enter') { sendChat(); closeChat(); } if (e.key === 'Escape') closeChat(); return; }
@@ -303,12 +338,12 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; fingers.clear(); pinch = 0; mouse.down = false; });
 
 // ======================= TOUCH =======================
 const isTouch = () => document.documentElement.classList.contains('touch');
-function useTouch() { if (isTouch()) return; document.documentElement.classList.add('touch'); if (world) renderInv(); }
-if (matchMedia('(pointer:coarse)').matches) document.documentElement.classList.add('touch');
+function useTouch() { if (isTouch()) return; document.documentElement.classList.add('touch'); $('#chatin').placeholder = 'Say something'; if (world) renderInv(); }
+if (matchMedia('(pointer:coarse)').matches) useTouch();
 const grab = (el, id) => { try { el.setPointerCapture(id); } catch {} };
 const buzz = (ms) => { try { navigator.vibrate?.(ms); } catch {} };
 document.querySelectorAll('#touch [data-k]').forEach((b) => {

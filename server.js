@@ -36,17 +36,36 @@ function saveAll() {
 function saveWorld(w) {
   const { players, dmg, ...rest } = w;
   writeJSON(path.join(DATA, 'worlds', w.name + '.json'), rest);
+  indexWorld(w);
 }
 setInterval(() => { if (accountsDirty) saveAll(); else for (const w of worlds.values()) if (w.dirty) { saveWorld(w); w.dirty = false; } }, 10000);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveAll(); process.exit(0); });   // hosts stop the process with SIGTERM on redeploy
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { for (const s of sessions) endPlay(s); saveAll(); process.exit(0); });   // hosts stop the process with SIGTERM on redeploy
 
 // ---------------- world gen ----------------
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+// Worlds saved before doors stood on bedrock get it when they are next opened.
+function bedrockUnderDoors(w) {
+  for (let i = 0; i + W < w.fg.length; i++) {
+    const u = i + W;
+    if (w.fg[i] !== 8 || w.fg[u] === 4) continue;
+    if (ITEMS[w.fg[u]]?.type === 'lock') {               // keep the owner's lock: move it to the nearest free tile
+      let to = -1, best = Infinity;
+      for (let j = 0; j < w.fg.length; j++) {
+        const d = Math.abs(j % W - u % W) + Math.abs(Math.floor(j / W) - Math.floor(u / W));
+        if (!w.fg[j] && !w.trees[j] && d < best) { best = d; to = j; }
+      }
+      if (to < 0) continue;
+      w.fg[to] = w.fg[u];
+    }
+    w.fg[u] = 4; delete w.trees[u]; w.dirty = true;
+  }
+}
 function getWorld(name) {
   let w = worlds.get(name);
   if (w) return w;
   w = readJSON(path.join(DATA, 'worlds', name + '.json'), null) || genWorld(name);
   w.players = new Set(); w.dmg = {};
+  bedrockUnderDoors(w);
   worlds.set(name, w);
   return w;
 }
@@ -189,7 +208,7 @@ function punch(s, tx, ty, toolId = 0) {
   if (!broke) return;
   w[layer][i] = 0; delete w.dmg[i];
   if (it.type === 'lock') {
-    w.owner = null; addItem(s.acc, id, 1); sendInv(s);
+    w.owner = null; w.bans = {}; addItem(s.acc, id, 1); sendInv(s);
     bcast(w, { t: 'owner', owner: null });
     bcast(w, { t: 'chat', from: '', text: `${s.name} took the lock down. Anyone can build here now.` });
   } else {
@@ -249,15 +268,47 @@ function place(s, tx, ty, id) {
   tileUpdate(w, i);
 }
 
+// ---------------- kicking and banning ----------------
+const BAN_MINUTES = 60, BAN_MAX = 60 * 24 * 30;
+function banLeft(w, name) {                              // minutes left on a ban, or 0
+  const key = name.toLowerCase(), until = w.bans && Object.hasOwn(w.bans, key) ? w.bans[key] : 0; if (!until) return 0;
+  if (until <= Date.now()) { delete w.bans[key]; w.dirty = true; return 0; }
+  return w.owner === name ? 0 : Math.ceil((until - Date.now()) / 60000);
+}
+function moderate(s, act, to, minutes) {
+  const w = s.world, sys = (t) => send(s, { t: 'chat', kind: 'sys', text: t }), who = String(to || '').trim(), key = who.toLowerCase();
+  if (!w) return;
+  if (w.owner !== s.name) return sys(w.owner ? `Only ${w.owner} can do that here.` : 'Lock this world first. Only its owner can do that.');
+  w.bans ||= {};
+  if (act === 'bans') { const l = Object.keys(w.bans).map((k) => [accounts[k]?.name || k, banLeft(w, accounts[k]?.name || k)]).filter((x) => x[1]); return sys(l.length ? `Banned here: ${l.map(([n, m]) => `${n} (${m} min left)`).join(', ')}` : 'Nobody is banned from this world.'); }
+  if (act === 'unban' && key === 'all') { w.bans = {}; w.dirty = true; return sys('All bans lifted.'); }
+  if (!who) return sys(act === 'ban' ? 'Usage: /ban name minutes (60 if you leave the minutes out)' : `Usage: /${act} name`);
+  const acc = Object.hasOwn(accounts, key) ? accounts[key] : null; if (!acc) return sys(`There is no player called ${who}.`);
+  if (act === 'unban') { if (!banLeft(w, acc.name)) return sys(`${acc.name} isn't banned.`); delete w.bans[key]; w.dirty = true; return sys(`${acc.name} can come back in.`); }
+  if (acc === s.acc) return sys(`You can't ${act} yourself.`);
+  const o = [...w.players].find((p) => p.acc === acc); if (act === 'kick' && !o) return sys(`${acc.name} isn't here.`);
+  let mins = BAN_MINUTES;
+  if (act === 'ban') { if (minutes) { mins = Math.floor(+minutes); if (!(mins >= 1)) return sys('Give the minutes as a number, like /ban name 30.'); mins = Math.min(BAN_MAX, mins); } w.bans[key] = Date.now() + mins * 60000; w.dirty = true; }
+  if (o) { leaveWorld(o); send(o, { t: 'worlds', worlds: worldList(o) }); msg(o, act === 'ban' ? `${s.name} banned you from ${w.name} for ${mins} minute${mins > 1 ? 's' : ''}.` : `${s.name} kicked you out of ${w.name}.`); }
+  bcast(w, { t: 'chat', from: '', text: act === 'ban' ? `${s.name} banned ${acc.name} for ${mins} minute${mins > 1 ? 's' : ''}.` : `${s.name} kicked ${acc.name} out.` });
+}
+
 // ---------------- worlds ----------------
 function joinWorld(s, rawName) {
-  const name = String(rawName || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+  const name = cleanWorld(rawName);
   if (!name) return msg(s, 'World names use letters and numbers only.');
+  if (index.has(name) || worlds.has(name)) {
+    const w = getWorld(name), left = banLeft(w, s.name);
+    if (left) { if (!w.players.size) worlds.delete(name); return msg(s, `${w.owner || 'The owner'} banned you from ${name}. You can come back in ${left} minute${left > 1 ? 's' : ''}.`); }
+  }
   leaveWorld(s);
   const w = getWorld(name);
   s.world = w;
   s.x = w.door.x * TS + 6; s.y = w.door.y * TS + 2; s.f = 1;
   w.players.add(s);
+  const been = s.acc.recent ||= [];
+  if (been[0] !== name) { w.visits = (w.visits || 0) + 1; s.acc.recent = [name, ...been.filter((n) => n !== name)].slice(0, 12); accountsDirty = true; }
+  w.seen = Date.now(); w.dirty = true; indexWorld(w);
   send(s, {
     t: 'world', name: w.name, fg: w.fg, bg: w.bg, trees: w.trees, drops: w.drops, owner: w.owner,
     door: w.door, now: Date.now(), players: [...w.players].filter(p => p !== s).map(pub),
@@ -274,13 +325,41 @@ function leaveWorld(s) {
   bcast(w, { t: 'chat', kind: 'enter', text: `${s.name} left.` });
   if (!w.players.size) { saveWorld(w); worlds.delete(w.name); }
 }
-function worldList() {
-  const list = [...worlds.values()].map(w => ({ name: w.name, players: w.players.size, owner: w.owner }));
-  for (const f of fs.readdirSync(path.join(DATA, 'worlds'))) {
-    const n = f.replace(/\.json$/, '');
-    if (f.endsWith('.json') && !worlds.has(n)) list.push({ name: n, players: 0 });
+// The world browser. Every world has a small entry here, so listing them never means opening their files.
+const PW = 20, PH = 13;                                  // a preview is the tiles around the door
+const index = new Map();                                 // name -> { owner, visits, seen, pv }
+function indexWorld(w) {
+  const x0 = Math.max(0, Math.min(W - PW, w.door.x - PW / 2)), y0 = Math.max(0, Math.min(H - PH, w.door.y - 7)), trees = [];
+  let fg = '', bg = '';
+  for (let y = y0; y < y0 + PH; y++) for (let x = x0; x < x0 + PW; x++) {
+    const i = y * W + x, t = w.trees[i];
+    fg += String.fromCharCode(48 + w.fg[i]); bg += String.fromCharCode(48 + w.bg[i]);
+    if (t) trees.push([x - x0, y - y0, t.s, t.t]);
   }
-  return list.sort((a, b) => b.players - a.players).slice(0, 30);
+  index.set(w.name, { owner: w.owner, visits: w.visits || 0, seen: w.seen || 0, pv: { fg, bg, trees } });
+}
+for (const f of fs.readdirSync(path.join(DATA, 'worlds'))) if (f.endsWith('.json')) {
+  const w = readJSON(path.join(DATA, 'worlds', f), null);
+  if (w?.door) { bedrockUnderDoors(w); indexWorld(w); }
+}
+const ownerOf = (n) => { const w = worlds.get(n); return (w ? w.owner : index.get(n).owner) || null; };
+const cleanWorld = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+// `lite` leaves the previews out, for the regular refresh while the menu is open.
+function worldList(s, q = '', lite = false) {
+  const here = (n) => worlds.get(n)?.players.size || 0;
+  const card = (n) => ({ name: n, players: here(n), owner: ownerOf(n), ...(lite ? {} : { pv: index.get(n).pv }) });
+  const busiest = (a, b) => here(b) - here(a) || index.get(b).visits - index.get(a).visits || index.get(b).seen - index.get(a).seen;
+  const all = [...index.keys()], out = { q, online: [...sessions].filter((o) => o.acc).length };
+  if (q) {
+    out.found = all.filter((n) => n.includes(q)).sort((a, b) => (b === q) - (a === q) || b.startsWith(q) - a.startsWith(q) || busiest(a, b)).slice(0, 30).map(card);
+    return out;
+  }
+  const shown = new Set(), take = (names, n) => names.slice(0, n).map((x) => (shown.add(x), card(x)));
+  out.yours = take(all.filter((n) => ownerOf(n) === s.name).sort(busiest), 40);
+  out.busy = take(all.filter((n) => here(n) && !shown.has(n)).sort(busiest), 18);
+  out.recent = take((s.acc.recent || []).filter((n) => index.has(n) && !shown.has(n)), 12);
+  out.more = take(all.filter((n) => !shown.has(n)).sort(busiest), 24);
+  return out;
 }
 
 // ---------------- trading ----------------
@@ -350,12 +429,14 @@ function saveTokens() {
 }
 const market = createMarket({ store: readJSON(path.join(DATA, 'market.json'), {}), ITEMS, accounts, sessions, send, msg, isLockId, fits, addItem, fixWorn, sendInv, spendSlock, stat, migrate, saveEcon });
 
+// Time played and last seen, for profiles.
+function endPlay(s) { if (!s.acc || !s.since) return; s.acc.played = (s.acc.played || 0) + Date.now() - s.since; s.acc.seen = Date.now(); s.since = 0; accountsDirty = true; }
 function startSession(s, acc, token) {
   migrate(acc);
   for (const o of sessions) if (o !== s && o.acc === acc) { send(o, { t: 'kicked' }); o.ws.close(); }
   if (!token) { token = crypto.randomBytes(32).toString('hex'); sessionTokens[token] = { wallet: acc.wallet, exp: Date.now() + TOKEN_TTL }; saveTokens(); }
-  s.name = acc.name; s.acc = acc; s.token = token; s.pendingWallet = null;
-  send(s, { t: 'hello', name: acc.name, wallet: acc.wallet, token, config: CONFIG, worlds: worldList() });
+  endPlay(s); s.since = Date.now(); s.name = acc.name; s.acc = acc; s.token = token; s.pendingWallet = null;
+  send(s, { t: 'hello', name: acc.name, wallet: acc.wallet, token, config: CONFIG, worlds: worldList(s), tut: acc.tut ?? null });
   sendInv(s); market.purse(s);
 }
 
@@ -388,7 +469,7 @@ const handlers = {
     if (!NAME_RE.test(name)) return send(s, { t: 'name_fail', text: 'Use 3–16 letters, numbers or _.' });
     if (accounts[name.toLowerCase()]) return send(s, { t: 'name_fail', text: 'That name is taken.' });
     if (accountByWallet(s.pendingWallet)) return startSession(s, accountByWallet(s.pendingWallet));
-    const acc = accounts[name.toLowerCase()] = { name, wallet: s.pendingWallet, inv: { 1: 20, 1001: 3, 1005: 2, 20: 10 }, gems: 0, worn: {}, created: Date.now() };
+    const acc = accounts[name.toLowerCase()] = { name, wallet: s.pendingWallet, inv: { 1: 20, 1001: 3, 1005: 2, 20: 10 }, gems: 0, worn: {}, created: Date.now(), tut: 0 };
     accountsDirty = true; saveAll();
     startSession(s, acc);
   },
@@ -400,19 +481,19 @@ const handlers = {
   },
   logout(s) {
     if (s.token) { delete sessionTokens[s.token]; saveTokens(); }
-    leaveWorld(s); s.marketOpen = false; s.acc = null; s.name = null; s.token = null;
+    leaveWorld(s); endPlay(s); s.marketOpen = false; s.acc = null; s.name = null; s.token = null;
     send(s, { t: 'logged_out' });
   },
-  worlds(s) { send(s, { t: 'worlds', worlds: worldList() }); },
+  browse(s, m) { send(s, { t: 'browse', worlds: worldList(s, cleanWorld(m.q), !!m.lite), lite: !!m.lite }); },
   info(s, m) {
     const a = accounts[String(m.name || '').toLowerCase()]; if (!a) return;
     migrate(a);
     const online = [...sessions].find(o => o.acc === a);
     send(s, { t: 'info', name: a.name, level: a.level, xp: a.xp, need: xpNeed(a.level), stats: a.stats, created: a.created,
-      worn: a.worn, world: online?.world?.name || null, owns: [...worlds.values()].filter(w => w.owner === a.name).map(w => w.name) });
+      worn: a.worn, world: online?.world?.name || null, online: !!online, seen: a.seen || 0, played: (a.played || 0) + (online?.since ? Date.now() - online.since : 0), recipes: (a.recipes || []).length, owns: [...index.keys()].filter((n) => ownerOf(n) === a.name).slice(0, 40) });
   },
   join(s, m) { joinWorld(s, m.world); },
-  leave(s) { leaveWorld(s); send(s, { t: 'worlds', worlds: worldList() }); },
+  leave(s) { leaveWorld(s); send(s, { t: 'worlds', worlds: worldList(s) }); },
   pos(s, m) {
     const w = s.world; if (!w) return;
     s.x = Math.max(0, Math.min(W * TS - 20, +m.x || 0)); s.y = Math.max(-200, Math.min(H * TS, +m.y || 0));
@@ -458,6 +539,7 @@ const handlers = {
       case 'who': return sys(s.world ? `Players in ${s.world.name}: ${[...s.world.players].map((p) => p.name).join(', ')}` : 'You are not in a world.');
       case 'wave': case 'dance': case 'cheer': case 'cry': case 'laugh':
         if (s.world) bcast(s.world, { t: 'emote', name: s.name, e: cmd.toLowerCase() }); return;
+      case 'kick': case 'ban': case 'unban': case 'bans': return moderate(s, cmd.toLowerCase(), rest[0], rest[1]);
       default: return sys(`Unknown command /${cmd}. Type /help for a list.`);
     }
   },
@@ -488,6 +570,8 @@ const handlers = {
     if (s.trade) return msg(s, 'Finish your trade first.');
     addItem(s.acc, id, -n); fixWorn(s); sendInv(s);
   },
+  tut(s, m) { const n = Math.floor(+m.step); if (n >= -1 && n < 50) { s.acc.tut = n; accountsDirty = true; } },
+  mod(s, m) { if (['kick', 'ban'].includes(m.act)) moderate(s, m.act, m.name); },
   die(s) {
     const now = Date.now();
     if (!s.world || now - (s.lastDie || 0) < 800) return;
@@ -559,6 +643,6 @@ wss.on('connection', (ws) => {
     if (!h || (!PUBLIC.has(m.t) && !s.acc)) return;
     try { h(s, m); } catch (e) { console.error('handler', m.t, e); }
   });
-  ws.on('close', () => { leaveWorld(s); sessions.delete(s); });
+  ws.on('close', () => { leaveWorld(s); endPlay(s); sessions.delete(s); });
 });
 server.listen(PORT, () => console.log(`Grow running on http://localhost:${PORT}`));

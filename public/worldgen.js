@@ -55,7 +55,7 @@
       if (rnd() < .13) fg[i] = 27;
     }
     const door = { x: DX, y: surf[DX] - 1 };
-    fg[at(DX, door.y)] = 8;
+    fg[at(DX, door.y)] = 8; fg[at(DX, door.y + 1)] = 4;   // the door always stands on bedrock
     for (let x = 2; x < W - 2; x++) {
       const i = at(x, surf[x] - 1);
       if (fg[i] || Math.abs(x - DX) < 3) continue;

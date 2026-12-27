@@ -54,16 +54,26 @@
 
 <!-- WORLD MENU -->
 <div class="screen hidden" id="menuScreen">
-  <div class="gate">
-    <h1 class="logo">Grow</h1>
-    <div class="panel stack">
-      <div class="row between"><h2>Where to, <span id="menuWho"></span>?</h2></div>
-      <div class="row"><input class="field caps" id="wname" placeholder="World name" maxlength="16" autocomplete="off" aria-label="World name"><button class="btn go" id="wjoin">Enter</button></div>
-      <p class="dim">If nobody has been there yet, you'll be the first.</p>
-      <div class="worldlist" id="worldlist"></div>
-      <div class="row wrap"><button class="btn" id="wrandom">Surprise me</button><button class="btn" id="wrefresh">Refresh</button><span class="grow"></span><button class="btn" id="menuWalletBtn">Wallet</button><button class="btn" id="logoutBtn">Sign out</button></div>
+  <div class="browse">
+    <header><h1 class="logo">Grow</h1><span class="grow"></span><span class="who"><b id="menuWho"></b><small id="wonline"></small></span><button class="btn" id="menuWalletBtn">Wallet</button><button class="btn" id="logoutBtn">Sign out</button></header>
+    <div class="panel goto">
+      <div class="row"><input class="field caps" id="wname" placeholder="World name" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="World name"><button class="btn go" id="wjoin">Enter</button><button class="btn" id="wrandom">Surprise me</button></div>
+      <p class="dim" id="whint"></p>
     </div>
+    <div id="worldlist"></div>
   </div>
+</div>
+
+<!-- TUTORIAL -->
+<div id="tour" class="hidden"><div class="panel stack">
+  <h2>Welcome to Grow, <span id="tourName"></span></h2>
+  <p>Want someone to show you around? It takes about two minutes, and you learn by doing: digging, building, growing trees and splicing seeds.</p>
+  <div class="row wrap"><button class="btn go" id="tourYes">Show me around</button><button class="btn" id="tourNo">Skip the tutorial</button></div>
+</div></div>
+<div id="guide" class="panel hidden" role="status">
+  <div class="row between"><h2 id="gdTitle"></h2><small id="gdCount"></small></div>
+  <p id="gdText"></p><div class="bar"><i id="gdBar"></i></div>
+  <div class="row"><button class="link" id="gdSkip">Skip tutorial</button><span class="grow"></span><button class="btn small" id="gdNext">Next</button></div>
 </div>
 
 <!-- HUD -->
@@ -73,7 +83,7 @@
     <div class="counts">
       <span title="Gems"><img data-item="gem" alt="Gems"><b id="gems">0</b></span>
       <span title="Solana Locks"><img data-item="50" alt="Solana Locks"><b id="slock">0</b></span>
-      <button id="lvl" title="Your profile">Level <b id="lvlNum">1</b><i><u id="lvlBar"></u></i></button>
+      <span id="lvl">Level <b id="lvlNum">1</b><i><u id="lvlBar"></u></i></span>
     </div>
   </div>
   <nav class="tools">
@@ -82,7 +92,7 @@
     <button id="almanacBtn" title="Almanac (L)"><span data-ic="almanac"></span>Almanac</button>
     <button id="storeBtn" title="Store"><span data-ic="store"></span>Store</button>
     <button id="moreBtn" title="Menu"><span data-ic="more"></span>Menu</button>
-    <div id="more" class="panel hidden"><button class="btn" id="keyBtn">Wallet</button><button class="btn" id="soundBtn"></button><button class="btn hidden" id="fullBtn">Full screen</button><button class="btn" id="respawnBtn">Back to the door</button><button class="btn" id="exitBtn">Leave world</button></div>
+    <div id="more" class="panel hidden"><button class="btn" id="keyBtn">Wallet</button><button class="btn" id="soundBtn"></button><button class="btn hidden" id="fullBtn">Full screen</button><button class="btn" id="guideBtn">Tutorial</button><button class="btn" id="respawnBtn">Respawn</button><button class="btn" id="exitBtn">Leave world</button></div>
   </nav>
 </div>
 
@@ -161,10 +171,11 @@
 </div></div>
 
 <!-- PLAYER -->
-<div class="modal hidden" id="ppop"><div class="panel box small">
+<div class="modal hidden" id="ppop"><div class="panel box prof">
   <header><h2 id="ppName"></h2><button class="x" data-close aria-label="Close"><span data-ic="x"></span></button></header>
-  <div class="row top"><canvas id="ppAvatar" width="220" height="240"></canvas><div class="grow" id="ppInfo"></div></div>
-  <p class="dim" id="ppWorn"></p><button class="btn go wide" id="ppTrade">Ask to trade</button>
+  <div class="who-is"><div class="portrait"><canvas id="ppAvatar" width="260" height="280"></canvas><b id="ppRank"></b><small id="ppStatus"></small></div><div class="grow" id="ppInfo"></div></div>
+  <div id="ppMore"></div>
+  <div class="row wrap acts2"><button class="btn go" id="ppTrade">Ask to trade</button><button class="btn" id="ppMsg">Message</button><span class="grow"></span><button class="btn" id="ppKick">Kick</button><button class="btn bad" id="ppBan">Ban for an hour</button></div>
 </div></div>
 
 <!-- TRADE -->
@@ -184,6 +195,7 @@
 <script src="sound.js"></script>
 <script src="game.js"></script>
 <script src="ui.js"></script>
+<script src="guide.js"></script>
 <script src="wallet.js"></script>
 </body>
 </html>

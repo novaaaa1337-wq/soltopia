@@ -54,7 +54,7 @@ function addChat(html, cls) {
 }
 const NAME_COLS = ['#a9d0de', '#b9d38a', '#e6bf7d', '#e2a3a0', '#c3b1e0', '#dfa878', '#9fd2ba'];
 const nameColor = (n) => (n === myName ? '#f3dca0' : NAME_COLS[strHash(n) % NAME_COLS.length]);
-const HELP = ['/msg name text sends a private message', '/r text answers the last one', '/me does something', '/who lists who is here', '/wave /dance /cheer /cry /laugh', '/respawn takes you back to the door', '/clear empties this log'];
+const HELP = ['/msg name text sends a private message', '/r text answers the last one', '/me does something', '/who lists who is here', '/wave /dance /cheer /cry /laugh', '/respawn respawns you at the door', '/clear empties this log', 'In a world you own: /kick name, /ban name minutes, /unban name (or all), /bans'];
 function sendChat() {
   const i = $('#chatin'), t = i.value.trim(); i.value = ''; if (!t) return; const cmd = t.split(' ')[0].toLowerCase();
   if (cmd === '/help' || cmd === '/?') return HELP.forEach(sysChat); if (cmd === '/clear') { $('#chatlog').innerHTML = ''; return; } if (cmd === '/respawn') return die();
@@ -71,7 +71,8 @@ $('#chatTouch').onclick = openChat; $('#chatin').addEventListener('blur', () => 
 // ======================= BACKPACK =======================
 const ORDER = { fist: 0, wrench: 0, block: 1, platform: 1, spikes: 1, deco: 2, bg: 3, seed: 4, lock: 5, wear: 6 };
 let invOpen = false, layout = [], dragFrom = null, moving = null;   // moving: slot picked up with the Move button (touch)
-const quickCount = () => (!isTouch() ? 10 : innerWidth < innerHeight ? 6 : clamp(Math.floor((innerWidth - 330) / 48), 5, 10));
+const quickCount = () => (!isTouch() ? 10 : innerWidth < innerHeight ? 6 : clamp(Math.floor((innerWidth - 390) / 44), 4, 10));
+const bagCols = () => (!isTouch() ? 10 : clamp(Math.floor((Math.min(620, innerWidth - 16) - 66) / 48), 5, 11));   // the open backpack has the full width
 addEventListener('resize', () => { if (world) renderInv(); });
 // The player's saved slot order (with gaps); new items take the first free slot.
 function buildLayout() {
@@ -99,7 +100,7 @@ function refreshHUD() {
   if (!invIds().includes(selected)) selected = 0; renderInv();
 }
 function renderInv() {
-  const g = $('#invGrid'), all = invCells(), used = invIds().length - 2, top = g.scrollTop, cols = quickCount(); g.innerHTML = ''; $('#inv').style.setProperty('--cols', cols);
+  const g = $('#invGrid'), all = invCells(), used = invIds().length - 2, top = g.scrollTop, cols = invOpen ? bagCols() : quickCount(); g.innerHTML = ''; $('#inv').style.setProperty('--cols', cols);
   for (let k = 0; k < (invOpen ? all.length : cols); k++) {
     const id = all[k], n = k - 2; let s;
     if (id == null) { s = document.createElement('div'); s.className = 'slot empty'; }
@@ -125,7 +126,7 @@ function askCount(title, text, max, cb, danger) {
   $('#cmTitle').textContent = title; $('#cmText').textContent = text; const n = $('#cmN'), ok = $('#cmOk'); n.max = max; n.value = danger ? 1 : max; ok.className = 'btn ' + (danger ? 'bad' : 'go'); ok.textContent = danger ? 'Trash' : 'Drop';
   ok.onclick = () => { show('countModal', false); cb(clamp(Math.floor(+n.value || 1), 1, max)); }; n.onkeydown = (e) => { if (e.key === 'Enter') ok.click(); }; show('countModal'); if (!isTouch()) { n.focus(); n.select(); }
 }
-$('#invToggle').onclick = toggleInv; $('#upgradeBtn').onclick = () => send({ t: 'buy', key: 'bpupgrade' }); $('#lvl').onclick = () => openPlayer({ ...me, name: myName, worn });
+$('#invToggle').onclick = toggleInv; $('#upgradeBtn').onclick = () => send({ t: 'buy', key: 'bpupgrade' });
 
 // ======================= MARKET =======================
 let market = null, proceeds = 0, mkTab = 'browse', mkPick = null, mkSure = null;
@@ -204,16 +205,43 @@ document.querySelectorAll('[data-convert]').forEach((b) => (b.onclick = () => se
 
 // ======================= PLAYERS AND TRADE =======================
 let popPlayer = null, tradeSt = null, trPick = null;
+const RANKS = [[1, 'Newcomer'], [5, 'Settler'], [10, 'Prospector'], [20, 'Builder'], [35, 'Homesteader'], [50, 'Master Builder'], [75, 'World Shaper'], [100, 'Legend']];
+const rankOf = (l) => RANKS.filter(([n]) => l >= n).pop()[1];
+// Badges come in three grades, earned at these counts.
+const BADGES = [['broken', 'Digger', 'blocks broken', 250, [100, 2500, 25000]], ['harvested', 'Farmer', 'trees harvested', 5, [25, 500, 5000]], ['spliced', 'Grafter', 'trees spliced', 1001, [5, 100, 1000]], ['trades', 'Trader', 'trades', 50, [1, 25, 250]], ['sold', 'Merchant', 'market sales', 200, [1, 50, 500]], ['worlds', 'Landowner', 'worlds owned', 8, [1, 3, 10]]];
+const span = (ms) => { const m = Math.floor(ms / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor(m % 1440 / 60)} h`; };
+let popP = null, banArmed = 0;
 function openPlayer(p) {
-  popPlayer = p.name; $('#ppName').textContent = p.name; $('#ppInfo').innerHTML = ''; send({ t: 'info', name: p.name }); show('ppTrade', p.name !== myName);
-  const c = $('#ppAvatar').getContext('2d'); c.clearRect(0, 0, 220, 240); drawAvatar(c, { ...p, x: 0, y: 0, vx: 0, g: true, f: 1, punchT: 0, emote: null, seed: 0 }, 1500, { at: [106, 206], scale: 3.5 });
-  const names = Object.values(p.worn || {}).map((id) => ITEMS[id]?.name).filter(Boolean); $('#ppWorn').textContent = names.length ? 'Wearing ' + names.join(', ') : ''; show('ppop');
+  popPlayer = p.name; popP = { name: p.name, worn: p.worn || {} }; $('#ppName').textContent = p.name; $('#ppRank').textContent = p.level ? rankOf(p.level) : ''; $('#ppStatus').textContent = ''; $('#ppInfo').innerHTML = ''; $('#ppMore').innerHTML = '';
+  const mine = p.name === myName, here = !!others[p.name], owner = world?.owner === myName;
+  show('ppTrade', !mine && here); show('ppMsg', !mine); show('ppKick', !mine && here && owner); show('ppBan', !mine && owner); banArmed = 0; $('#ppBan').textContent = 'Ban for an hour';
+  send({ t: 'info', name: p.name }); drawPortrait(performance.now()); show('ppop');
 }
+// The portrait is alive: it breathes, blinks and waves hello.
+let popAt = 0;
+function drawPortrait(now) {
+  if (!popP) return; const c = $('#ppAvatar').getContext('2d'), g = c.createLinearGradient(0, 0, 0, 210); g.addColorStop(0, '#4b8bbb'); g.addColorStop(1, '#d6e3d3'); c.fillStyle = g; c.fillRect(0, 0, 260, 280);
+  for (const [x, y, r] of [[40, 214, 60], [130, 220, 84], [225, 212, 62]]) { c.fillStyle = '#6f8f6d'; c.beginPath(); c.arc(x, y + 24, r, 0, 7); c.fill(); }
+  c.drawImage(matImg(1), 0, 0, 256, 128, 0, 232, 260, 60); for (let k = 0; k < 5; k++) c.drawImage(turf(k % 4), k * 60 - 8, 218, 64, 96);
+  drawAvatar(c, { ...popP, x: 0, y: 0, vx: 0, g: true, f: 1, fs: 1, seed: 0, emote: { e: 'wave', t: popAt } }, now, { at: [126, 234], scale: 3.7 });
+}
+setInterval(() => { if (isOpen('ppop') && !document.hidden) drawPortrait(performance.now()); }, 33);
 function renderInfo(m) {
-  if (m.name !== popPlayer) return; const s = m.stats, row = (a, b) => `<dt>${a}</dt><dd>${b}</dd>`, n = (v) => (v || 0).toLocaleString();
-  $('#ppInfo').innerHTML = `<b>Level ${m.level}</b><div class="bar"><i style="width:${Math.min(100, m.xp / m.need * 100)}%"></i></div><dl class="facts">${row('Blocks broken', n(s.broken))}${row('Trees harvested', n(s.harvested))}${row('Trees spliced', n(s.spliced))}${row('Trades', n(s.trades))}${row('Market sales', n(s.sold))}${row('Playing since', new Date(m.created).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }))}</dl><p class="dim">${m.world ? 'In ' + esc(m.world) : 'Offline'}${m.owns.length ? '. Owns ' + m.owns.map(esc).join(', ') : ''}</p>`;
+  if (m.name !== popPlayer) return; const s = { ...m.stats, worlds: m.owns.length }, n = (v) => (v || 0).toLocaleString(), mine = m.name === myName; popP.worn = m.worn || {}; popAt = performance.now();
+  $('#ppRank').textContent = rankOf(m.level); const st = $('#ppStatus'); st.className = m.online ? 'on' : ''; st.textContent = m.online ? (m.world ? (m.world === world?.name ? 'Here with you' : `Playing in ${m.world}`) : 'In the menu') : m.seen ? `Last seen ${ago(m.seen)}` : 'Offline'; if (mine) st.textContent = 'This is you';
+  const tile = (v, t) => `<div><b>${v}</b><small>${t}</small></div>`;
+  $('#ppInfo').innerHTML = `<div class="lv"><b>Level ${m.level}</b><small>${m.level >= 125 ? 'Top level' : `${n(m.xp)} of ${n(m.need)} XP`}</small></div><div class="bar"><i style="width:${m.level >= 125 ? 100 : Math.min(100, m.xp / m.need * 100)}%"></i></div>
+    <div class="tiles">${tile(n(s.broken), 'blocks broken')}${tile(n(s.planted), 'seeds planted')}${tile(n(s.harvested), 'trees harvested')}${tile(n(s.spliced), 'trees spliced')}${tile(n(s.trades), 'trades')}${tile(n(s.sold), 'market sales')}</div>
+    <p class="dim">${m.recipes} of ${SG.RECIPES.length} splices found. Played ${span(m.played)} since ${new Date(m.created).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}.</p>`;
+  const w = Object.values(m.worn || {}).filter((id) => ITEMS[id]);
+  $('#ppMore').innerHTML = `<h3>Badges</h3><div class="badges">${BADGES.map(([k, name, what, icon, at]) => { const g = at.filter((x) => (s[k] || 0) >= x).length, next = at[g]; return `<div class="badge g${g}" title="${n(s[k])} ${what}${next ? `. Next grade at ${n(next)}` : ''}"><span>${img(icon)}</span><b>${name}</b><small>${g ? ['Bronze', 'Silver', 'Gold'][g - 1] : `${n(s[k])} of ${n(next)}`}</small></div>`; }).join('')}</div>
+    ${w.length ? `<h3>Wearing</h3><div class="chips">${w.map((id) => `<span>${img(id)}${esc(ITEMS[id].name)}</span>`).join('')}</div>` : ''}
+    ${m.owns.length ? `<h3>${mine ? 'Your' : 'Their'} worlds</h3><div class="chips">${m.owns.map((x) => `<span>${img(SLOCK)}${esc(x)}</span>`).join('')}</div>` : ''}`;
 }
 $('#ppTrade').onclick = () => { send({ t: 'trade_req', to: popPlayer }); show('ppop', false); };
+$('#ppMsg').onclick = () => { show('ppop', false); openChat(); $('#chatin').value = `/msg ${popPlayer} `; };
+$('#ppKick').onclick = () => { send({ t: 'mod', act: 'kick', name: popPlayer }); show('ppop', false); };
+$('#ppBan').onclick = () => { if (performance.now() - banArmed > 4000) { banArmed = performance.now(); $('#ppBan').textContent = 'Tap again to ban'; return; } send({ t: 'mod', act: 'ban', name: popPlayer }); show('ppop', false); };
 for (const [b, ok] of [['invYes', true], ['invNo', false]]) $('#' + b).onclick = () => { send({ t: 'trade_respond', from: $('#invite').dataset.from, ok }); show('invite', false); };
 function renderTrade() {
   const T = tradeSt; if (!T) return; $('#trTitle').textContent = `Trading with ${T.with}`; $('#trTheirsTitle').textContent = `${T.with} gives`;
@@ -229,10 +257,62 @@ $('#trAccept').onclick = () => tradeSt && send({ t: 'trade_accept', v: tradeSt.v
 
 // ======================= WORLD MENU =======================
 $('#logoutBtn').onclick = () => send({ t: 'logout' });
-function renderWorldList(list) {
-  const el = $('#worldlist'); el.innerHTML = list.length ? '' : '<p>No worlds yet. Name one and it exists.</p>';
-  for (const w of list) { const d = document.createElement('button'); d.innerHTML = `${esc(w.name)}<small class="${w.players ? 'on' : ''}">${w.players ? w.players + ' playing' : 'quiet'}</small>`; d.onclick = () => send({ t: 'join', world: w.name }); el.appendChild(d); }
+const previews = new Map();                      // world name -> { pv, cv }
+const paintQueue = []; let painting = false;
+// A real picture of the land around the door, painted with the same tiles the game uses.
+function paintPreview(name) {
+  const e = previews.get(name); if (!e || e.done) return; e.done = true;
+  const PW = 20, PH = 13, k = 16, { fg, bg, trees } = e.pv, w = { fg: new Uint16Array(W * H), bg: new Uint16Array(W * H) }, X = 4, Y = 4, g = e.cv.getContext('2d');
+  for (let y = -1; y <= PH; y++) for (let x = -1; x <= PW; x++) { const i = clamp(y, 0, PH - 1) * PW + clamp(x, 0, PW - 1), o = (y + Y) * W + x + X; w.fg[o] = fg.charCodeAt(i) - 48; w.bg[o] = bg.charCodeAt(i) - 48; }
+  const sky = g.createLinearGradient(0, 0, 0, PH * k * .7); sky.addColorStop(0, '#4d8fc0'); sky.addColorStop(1, '#d3e2da'); g.fillStyle = sky; g.fillRect(0, 0, PW * k, PH * k);
+  g.imageSmoothingQuality = 'high'; g.save(); g.scale(k / 64, k / 64); g.translate(-X * 64, -Y * 64); const tiles = [];
+  for (let y = Y; y < Y + PH; y++) for (let x = X; x < X + PW; x++) { const b = w.bg[y * W + x], f = w.fg[y * W + x]; if (b) stampAt(g, w, 'bg', b, x, y); if (f) tiles.push([f, x, y]); else if (b) { g.fillStyle = 'rgba(12,7,5,.45)'; g.fillRect(x * 64, y * 64, 64, 64); } }
+  tiles.sort((a, b) => (PRIO[a[0]] ?? 9) - (PRIO[b[0]] ?? 9));
+  for (const [f, x, y] of tiles) if (CONNECT.has(f)) stampAt(g, w, 'fg', f, x, y);
+  for (const [f, x, y] of tiles) { if (f === 5 && !SG.isSolid(nbr(w, 'fg', x, y - 1))) g.drawImage(turf(Math.floor(hash01(x, y, 2) * 4)), x * 64, y * 64 - 14); if (OBJ[f]) g.drawImage(objImg(f), x * 64, y * 64 - 32, 64, 96); }
+  g.scale(2, 2); const now = sNow(); for (const [x, y, s, t] of trees) drawTree(g, { s, t }, x + X, y + Y, 0, now); g.restore();
 }
+function paintNext() { const n = paintQueue.shift(); if (!n) { painting = false; return; } paintPreview(n); setTimeout(paintNext, 0); }   // one at a time, so the menu never stutters
+function previewCanvas(w) {
+  let e = previews.get(w.name); if (!w.pv) return e?.cv;
+  if (!e || JSON.stringify(e.pv) !== JSON.stringify(w.pv)) { const cv = canvas(320, 208); cv.setAttribute('aria-hidden', 'true'); previews.set(w.name, (e = { pv: w.pv, cv })); paintQueue.push(w.name); if (!painting) { painting = true; setTimeout(paintNext, 0); } }
+  return e.cv;
+}
+let browseQ = '', browseTimer = 0, browseSig = '';
+const askWorlds = (lite) => send({ t: 'browse', q: browseQ, lite });
+function gotBrowse(m) {
+  if (world || !isOpen('menuScreen') || m.worlds.q !== browseQ) return;
+  const l = m.worlds, all = [...(l.found || []), ...(l.busy || []), ...(l.yours || []), ...(l.recent || []), ...(l.more || [])];
+  if (m.lite && all.some((w) => !previews.has(w.name))) return askWorlds(false);
+  renderWorldList(l);
+}
+function renderWorldList(l) {
+  if (l.q !== browseQ) { browseQ = ''; $('#wname').value = ''; }      // back from a world: start fresh
+  $('#wonline').textContent = `${l.online} online`;
+  const sig = JSON.stringify([l.q, ...[l.found, l.yours, l.busy, l.recent, l.more].map((a) => a?.map((w) => [w.name, w.players, w.owner]))]);
+  if (sig === browseSig && !l.found && ![l.yours, l.busy, l.recent, l.more].some((a) => a.some((w) => w.pv))) return; browseSig = sig;   // nothing new: leave the page alone
+  const el = $('#worldlist'), top = el.scrollTop, focus = document.activeElement?.dataset?.world; el.innerHTML = '';
+  const group = (title, list) => {
+    if (!list?.length) return;
+    const s = document.createElement('section'); s.innerHTML = `<h3>${title}</h3><div class="orbs"></div>`;
+    for (const w of list) {
+      const b = document.createElement('button'), mine = w.owner === myName; b.className = 'orb' + (w.players ? ' busy' : '') + (w.players > 4 ? ' big' : ''); b.dataset.world = w.name;
+      b.innerHTML = `<span class="pic"></span><b>${esc(w.name)}</b><small>${w.players ? `${w.players} playing` : mine ? 'yours' : w.owner ? esc(w.owner) + "'s" : 'unclaimed'}</small>${w.owner ? `<img class="lk" src="${iconURL(SLOCK)}" alt="Locked">` : ''}`;
+      b.style.setProperty('--d', -(hash01(w.name.charCodeAt(0) * 7 + w.name.length, w.name.charCodeAt(w.name.length - 1)) * 6).toFixed(2) + 's');
+      const cv = previewCanvas(w); if (cv) b.firstChild.appendChild(cv);
+      b.onclick = () => send({ t: 'join', world: w.name }); s.lastChild.appendChild(b);
+    }
+    el.appendChild(s);
+  };
+  if (l.found) group(l.found.length ? `Worlds with \u201c${esc(l.q)}\u201d in the name` : '', l.found);
+  else { group('People are here now', l.busy); group('Your worlds', l.yours); group("Where you've been", l.recent); group('Worth a look', l.more); }
+  if (!el.children.length) el.innerHTML = `<p>${l.q ? 'No world has that in its name. Press Enter to make it.' : 'No worlds yet. Name one and it exists.'}</p>`;
+  const hit = l.found?.find((w) => w.name === l.q);
+  $('#whint').textContent = !l.q ? 'Type any name. If nobody has been there yet, the world is new and yours to claim.' : !hit ? `${l.q} doesn't exist yet. You'd be the first one in.` : hit.owner ? (hit.owner === myName ? `${l.q} is yours.` : `${l.q} belongs to ${hit.owner}. You can visit, but not build.`) : `${l.q} is unclaimed. Anyone can build there.`;
+  $('#wjoin').textContent = l.q && !hit ? 'Create' : 'Enter';
+  el.scrollTop = top; if (focus) el.querySelector(`[data-world="${focus}"]`)?.focus({ preventScroll: true });
+}
+$('#wname').addEventListener('input', () => { browseQ = $('#wname').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16); clearTimeout(browseTimer); browseTimer = setTimeout(() => askWorlds(false), 160); });
+setInterval(() => { if (!world && myName && isOpen('menuScreen') && !document.hidden) askWorlds(true); }, 5000);
 $('#wjoin').onclick = () => send({ t: 'join', world: $('#wname').value }); $('#wname').addEventListener('keydown', (e) => e.key === 'Enter' && $('#wjoin').click());
 $('#wrandom').onclick = () => { const a = ['OLD', 'RED', 'LOW', 'FAR', 'MOSS', 'IRON', 'SALT', 'FOX', 'ELM', 'ASH', 'WREN', 'COLD'], b = ['HOLLOW', 'FIELD', 'WICK', 'MOOR', 'GATE', 'HILL', 'FORD', 'QUARRY', 'HARBOR', 'WELL'], r = (x) => x[Math.random() * x.length | 0]; send({ t: 'join', world: r(a) + r(b) }); };
-$('#wrefresh').onclick = () => send({ t: 'worlds' });

@@ -21,12 +21,15 @@ Saves go to `data/` (accounts, worlds, market, sign-in tokens).
 - **Sign:** the player signs a free one-time message. The server checks the signature, so no transaction is sent. A new wallet then picks a permanent username, and a known wallet goes straight in. A 7-day token means refreshing doesn't need another signature.
 
 ## Controls
-A/D move, W/Space/Up jump (twice with Angel Wings), S drops through platforms. Click to punch (Fist, clothing or tool in hand) or place the selected item. 1-9 or the wheel selects, B backpack, M market, L almanac, Enter chat, R respawn.
+A/D move, W/Space/Up jump (twice with Angel Wings, hold to glide), S drops through platforms. Click to punch (Fist, clothing or tool in hand) or place the selected item. 1-9 selects, the mouse wheel zooms, B backpack, M market, L almanac, Enter chat, R respawn.
 
-**On a phone or tablet:** slide your thumb on the left pad to move, pull it down to drop through platforms. Right side: jump, and Use, which works on whatever is in front of you (hold the pad down to dig below). Or just tap blocks. The Move button in the backpack rearranges slots. Add the page to your home screen to play full screen.
+**On a phone or tablet:** slide your thumb on the left pad to move, pull it down to drop through platforms. Pinch with two fingers to zoom. Right side: jump, and Use, which works on whatever is in front of you (hold the pad down to dig below). Or just tap blocks. The Move button in the backpack rearranges slots. Add the page to your home screen to play full screen.
 
 ## Gameplay
-- **Worlds:** type any name to create or join one. Placing a Solana Lock makes it yours.
+- **Tutorial:** new players are offered a two-minute, hands-on tour they can skip at any point. Menu → Tutorial starts it again.
+- **Players:** hold the Wrench and click the wrench beside someone's name to see their profile.
+- **Your world, your rules:** the owner of a locked world can use `/kick name`, `/ban name minutes`, `/unban name` (or `all`) and `/bans`, or the buttons in a player's profile. Bans last an hour unless you say otherwise, and end if the lock is taken down.
+- **Worlds:** the menu shows a picture of every world, grouped into busy, yours, recently visited and popular. Type a name to search, join or create one. Placing a Solana Lock makes it yours.
 - **Breaking:** blocks drop gems, seeds or themselves. Walk over drops to collect them.
 - **Splicing:** plant a seed, then plant a *different* seed on it while it is still growing. If they match, the tree becomes a hybrid. A tree takes one splice, before it is fully grown. The almanac tracks what you have found; first discoveries give double XP. Recipes live in `public/items.js`.
 - **Market:** list items for Solana Locks. Listed items are held by the server, so they sell while you are offline. Proceeds wait until you collect them. 12 listings per player.

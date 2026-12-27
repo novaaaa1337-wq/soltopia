@@ -2,12 +2,27 @@
 const $ = (s) => document.querySelector(s);
 const cv = $('#c'), screenG = cv.getContext('2d'), worldCv = document.createElement('canvas'), worldG = worldCv.getContext('2d'), litCv = document.createElement('canvas'), litG = litCv.getContext('2d');
 let ctx = screenG;                             // whichever layer is being painted: sky and overlays on screen, blocks and players on their own layer
+let userZoom = 1, baseZoom = 1.4;              // the player's own zoom, on top of what suits the screen
 let DPR = 1, ZOOM = 1.4, VW = 0, VH = 0;       // VW/VH: size of the view in world units
+function setZoom(z) { ZOOM = z; VW = innerWidth / z; VH = innerHeight / z; }
+// Never so far out that the view is bigger than the world.
+const minZoom = () => Math.max(baseZoom * .5, innerWidth / (W * TS), innerHeight / (H * TS)), maxZoom = () => Math.max(baseZoom * 2.2, minZoom());
+const goalZoom = () => (typeof world !== 'undefined' && world ? clampZoom(baseZoom * userZoom) : baseZoom);
+const clampZoom = (z) => Math.min(maxZoom(), Math.max(minZoom(), z));
+function zoomBy(f) { userZoom = clampZoom(clampZoom(baseZoom * userZoom) * f) / baseZoom; }
+function easeZoom() {                          // glide to the chosen zoom, keeping the player where they are on screen
+  const goal = goalZoom(); if (ZOOM === goal) return;
+  if (!world) return setZoom(goal);
+  const px = me.x + 10, py = me.y + 15, fx = (px - cam.x) / VW, fy = (py - cam.y) / VH;
+  setZoom(Math.abs(goal / ZOOM - 1) < .002 ? goal : ZOOM + (goal - ZOOM) * .22);
+  cam.x = Math.max(0, Math.min(W * TS - VW, px - fx * VW)); cam.y = Math.max(-200, Math.min(H * TS - VH, py - fy * VH));
+  mouse.x = mouse.cx / ZOOM; mouse.y = mouse.cy / ZOOM;
+}
 function resize() {
   const w = innerWidth, h = innerHeight; DPR = Math.min(2, devicePixelRatio || 1);
   const small = Math.min(w, h);
-  ZOOM = small < 600 ? Math.max(.85, small / 385) : Math.max(1.45, Math.min(w / 880, h / 500));
-  VW = w / ZOOM; VH = h / ZOOM;
+  baseZoom = small < 600 ? Math.max(.85, small / 385) : Math.max(1.45, Math.min(w / 880, h / 500));
+  setZoom(goalZoom());
   for (const c of [cv, worldCv, litCv]) { c.width = w * DPR; c.height = h * DPR; } cv.style.width = w + 'px'; cv.style.height = h + 'px';
 }
 addEventListener('resize', resize); resize();
@@ -184,8 +199,9 @@ const glow = (x, y, r, rgb, a) => { const g = ctx.createRadialGradient(x, y, 0, 
 let lavaPat = null;
 
 function render(now) {
+  easeZoom();
   const w = scene(), clock = sNow(), day = daylight(clock);
-  if (!world) { const X = w.door.x * TS + 16, Y = w.door.y * TS; cam.x = X - VW * (VW > 620 ? .17 : .5) + Math.sin(now / 16000) * 26; cam.y = Y - VH * (VW > 620 ? .6 : .82); }
+  if (!world) { const X = w.door.x * TS + 16, Y = w.door.y * TS; cam.x = X - VW * (VW > 620 ? .17 : .5) + Math.sin(now / 16000) * 26; cam.y = Y - VH * (VW > 620 ? .6 : .82); if (isOpen('menuScreen')) { cam.x += 900; cam.y = Y - VH * 1.02; } }   // the world browser looks out over the hills
   for (const g of [screenG, worldG]) { g.setTransform(DPR * ZOOM, 0, 0, DPR * ZOOM, 0, 0); g.imageSmoothingQuality = 'high'; }
   ctx = screenG; drawSky(now, day); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgb(${day.sun.map((v) => v * 255 | 0)})`; ctx.fillRect(0, 0, VW, VH); ctx.globalCompositeOperation = 'source-over';
   ctx = worldG; ctx.clearRect(0, 0, VW, VH);
@@ -214,13 +230,14 @@ function render(now) {
 
   if (world) {
     for (const d of Object.values(world.drops)) {
-      const b = Math.sin(now / 420 + d.id) * 1.8; ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(d.x, d.y + 12, 6, 1.6, 0, 0, 7); ctx.fill();
+      const q = d.t0 ? Math.min(1, (now - d.t0) / 480) : 1, b = q < 1 ? -Math.abs(Math.sin(q * 6.2832 * .75)) * 15 * (1 - q) : Math.sin(now / 420 + d.id) * 1.8; ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(d.x, d.y + 12, 6, 1.6, 0, 0, 7); ctx.fill();
       if (d.item === 'gem') drawGem(ctx, d.x, d.y + b + 2, 13, d.n, Math.cos(now / 380 + d.id)); else { ctx.save(); ctx.translate(d.x, d.y + b); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 5 * DPR; drawIcon(ctx, d.item, -8.5, -8.5, 17); ctx.restore(); }
     }
     for (const p of Object.values(others)) { if (p.ghost && now - p.ghost < 1200) drawGhost(p, p.gx, p.gy, now - p.ghost, now); else drawAvatar(ctx, p, now); }
     if (me.dead) drawGhost({ ...me, worn, name: myName }, me.deadAt.x, me.deadAt.y, now - me.dead, now); else { if (now - me.hurtT < 300 && Math.floor(now / 60) % 2) ctx.globalAlpha = .55; drawAvatar(ctx, { ...me, worn, name: myName }, now); ctx.globalAlpha = 1; }
   }
   for (const p of particles) if (p.k === 'chip') { ctx.save(); ctx.globalAlpha = Math.min(1, (1 - p.life / p.max) * 2.2); ctx.translate(p.x, p.y); ctx.rotate(p.rot); if (p.im) ctx.drawImage(p.im, p.sx, p.sy, 14, 14, -p.s / 2, -p.s / 2, p.s, p.s); else { ctx.fillStyle = p.col; ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * .8); } ctx.restore(); }
+  else if (p.k === 'fly') { const k = p.life / p.max, e = k * k, x = p.x + (p.who.x + 10 - p.x) * e, y = p.y + (p.who.y + 12 - p.y) * e, s = 1 - k * .5; if (p.item === 'gem') drawGem(ctx, x, y, 13 * s, p.n, 1); else drawIcon(ctx, p.item, x - 8.5 * s, y - 8.5 * s, 17 * s); }
   else if (p.k === 'dust') { const k = p.life / p.max; ctx.fillStyle = `rgba(${p.col},${.34 * (1 - k)})`; ctx.beginPath(); ctx.arc(p.x, p.y, p.s * (.6 + k), 0, 7); ctx.fill(); }
 
   // light the whole scene, then add what glows
@@ -247,14 +264,21 @@ function drawOverlay(now) {
     for (const [a, b, c, d] of [[X, Y, 1, 1], [X + 32, Y, -1, 1], [X, Y + 32, 1, -1], [X + 32, Y + 32, -1, -1]]) { ctx.moveTo(a + c * q, b); ctx.lineTo(a, b); ctx.lineTo(a, b + d * q); } ctx.stroke();
     const it = ITEMS[selected]; if (ok && it && !['fist', 'wrench', 'wear'].includes(it.type) && !tileAt(hover.x, hover.y) && !(world.trees[hover.y * W + hover.x])) { ctx.globalAlpha = .45; if (it.type === 'seed') drawIcon(ctx, selected, X + 8, Y + 14, 16); else drawIcon(ctx, selected, X, Y, 32); ctx.globalAlpha = 1; }
   }
+  drawGuideMark(now);
   for (const d of Object.values(world.drops)) if (d.item !== 'gem' && d.n > 1) label(d.n, d.x + 9, d.y + 11, 8.5, '#f4ead6');
+  const over = isTouch() ? null : wrenchHit(worldMouse(), false)?.name; wrenchAt.clear(); cv.style.cursor = over ? 'pointer' : '';
   const all = [...Object.values(others), ...(me.dead ? [] : [{ ...me, name: myName, worn, level, mine: true }])];
   for (const p of all) {
     if (p.ghost && now - p.ghost < 1200) continue; const y = p.y - (p.worn?.hat ? 22 : 8), own = world.owner === p.name, col = p.mine ? '#f3dca0' : '#f4efe6';
+    const tag = clamp(13 / (10.5 * ZOOM), 1, 2), cx = p.x + 10; ctx.save(); ctx.translate(cx, y); ctx.scale(tag, tag); ctx.translate(-cx, -y);   // names stay readable on phones and when zoomed out
     label(p.name, p.x + 10, y, 10.5, own ? '#9fd6b8' : col); ctx.font = "700 10.5px 'Alegreya Sans'"; const wd = ctx.measureText(p.name).width; label(p.level || 1, p.x + 10 + wd / 2 + 4, y, 7.5, '#c9bda6', 'left');
+    if (selected === WRENCH) {
+      const lw = (ctx.font = "700 7.5px 'Alegreya Sans'", ctx.measureText(String(p.level || 1)).width), wx = p.x + 10 + wd / 2 + 4 + lw + 11, wy = y - 3.6, big = over === p.name ? 1.18 : 1; wrenchAt.set(p.name, [cx + (wx - cx) * tag, y + (wy - y) * tag]);
+      ctx.fillStyle = big > 1 ? '#e3b95c' : 'rgba(36,27,21,.9)'; ctx.strokeStyle = big > 1 ? '#fff3cf' : '#b08d5b'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(wx, wy, 7.4 * big, 0, 7); ctx.fill(); ctx.stroke(); drawIcon(ctx, WRENCH, wx - 5.6 * big, wy - 5.6 * big, 11.2 * big);
+    }
     if (own) ctx.drawImage(objImg(SLOCK), 0, 64, 128, 128, p.x + 10 - wd / 2 - 11, y - 8.6, 10, 10);
     if (p.mine && me.hp < 100) { ctx.fillStyle = 'rgba(16,10,8,.8)'; ctx.fillRect(p.x - 5, y + 3, 30, 4); ctx.fillStyle = me.hp > 40 ? '#8fae4a' : '#c4543a'; ctx.fillRect(p.x - 4, y + 4, 28 * me.hp / 100, 2); }
-    speech(p, now, y);
+    speech(p, now, y); ctx.restore();
   }
   for (const f of floaters) { ctx.globalAlpha = Math.max(0, 1 - Math.pow(f.age / 1.5, 3)); label(f.text, f.x, f.y - 26 * (1 - Math.pow(1 - Math.min(1, f.age / 1.2), 2)), 10.5, f.col); } ctx.globalAlpha = 1;
 }
