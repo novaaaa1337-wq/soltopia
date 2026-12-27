@@ -53,6 +53,13 @@ document.addEventListener('fullscreenchange', () => ($('#fullBtn').textContent =
 function leaveWorld() { if (tradeSt) send({ t: 'trade_cancel' }); send({ t: 'leave' }); }
 $('#exitBtn').onclick = leaveWorld;
 
+// The coin's contract address, on the sign-in screen and the worlds menu.
+document.querySelectorAll('[data-ca]').forEach((b) => { b.onclick = async () => {
+  const code = b.previousElementSibling;
+  try { await navigator.clipboard.writeText(code.textContent); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(code); b.textContent = 'Selected'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+}; });
+
 // ======================= CHAT =======================
 function addChat(html, cls) {
   const log = $('#chatlog'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40, d = document.createElement('div'); d.innerHTML = html; if (cls) d.className = cls;
