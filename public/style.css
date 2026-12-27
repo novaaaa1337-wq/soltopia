@@ -200,3 +200,4 @@ html:not(.guided) #guide{left:50%;top:auto;bottom:18px;margin-left:-150px}
 @media (orientation:landscape) and (max-height:500px){.touch #chat:not(.typing){top:calc(63px + var(--st));background:rgba(20,14,10,.72)}.touch #chat:not(.typing) #chatlog{max-height:40px}}
 .ca{display:flex;align-items:center;gap:9px;padding:6px 7px 6px 12px;border:1px solid var(--edge);border-radius:4px;background:rgba(24,17,13,.86)}.gate .ca{margin-top:10px}.browse .ca{align-self:center;max-width:100%}.ca b{color:var(--gold)}.ca code{flex:1;min-width:0;font:600 14px/1.25 Consolas,Menlo,monospace;color:var(--text);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}.ca .btn{flex:none;min-width:70px}
 @media (max-height:500px){.browse .ca{padding:2px 4px 2px 10px}.browse .ca code{font-size:12.5px}}
+.xlink{text-align:center;font-weight:700;text-shadow:0 1px 3px #0c0704,0 0 6px #0c0704}.gate .xlink{margin-top:9px}.xlink a{color:var(--gold);display:inline-block;padding:3px 0}
